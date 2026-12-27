@@ -1,0 +1,7 @@
+{
+    "name": "Game.Tests.PlayMode",
+    "references": ["Game.Runtime", "Unity.InputSystem", "UnityEngine.UI"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+    "optionalUnityReferences": ["TestAssemblies"]
+}
