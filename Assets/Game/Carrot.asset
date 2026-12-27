@@ -16,4 +16,6 @@ MonoBehaviour:
   growthSeconds: 5
   seedYield: 2
   cropYield: 1
+  mutationChance: 25
+  mutations: {fileID: 11400000, guid: df458b4790044d32af21ac3528a4951a, type: 2}
   model: {fileID: 413715137489240578, guid: e623b85b2646dad4b9c535cb2789833b, type: 3}

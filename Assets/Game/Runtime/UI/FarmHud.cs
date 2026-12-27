@@ -8,17 +8,38 @@ namespace Farm
         [SerializeField] Text seeds;
         [SerializeField] Text harvest;
         [SerializeField] Text hint;
-        [SerializeField] Text cropName;
+        [SerializeField] Button openSeeds;
+        [SerializeField] Button openFruits;
+        [SerializeField] StorageWindow storage;
+        Field state;
 
-        public void Refresh(Field field, Crop crop)
+        public void Bind(Field field, System.Action<int, Storage.Slot> plant)
         {
-            seeds.text = field.Seeds.ToString();
-            harvest.text = field.Harvest.ToString();
-            cropName.text = crop.DisplayName;
+            state = field;
+            storage.Bind(plant);
+            openSeeds.onClick.AddListener(() => storage.Show(state.SeedStorage, true));
+            openFruits.onClick.AddListener(() => storage.Show(state.FruitStorage, false));
+            Refresh();
         }
+
+        public void Refresh()
+        {
+            seeds.text = state.Seeds.ToString();
+            harvest.text = state.Harvest.ToString();
+        }
+
+        public void ChooseSeed(int plot) => storage.Show(state.SeedStorage, true, plot);
+        public void ShowHarvest(HarvestResult result) => storage.ShowHarvest(result);
+        public void CloseStorage() => storage.gameObject.SetActive(false);
+
+        public bool BlocksField(Vector2 position) => storage.gameObject.activeSelf ||
+            RectTransformUtility.RectangleContainsScreenPoint(openSeeds.targetGraphic.rectTransform, position) ||
+            RectTransformUtility.RectangleContainsScreenPoint(openFruits.targetGraphic.rectTransform, position);
 
         public void Guide(Field field, int hovered, double now)
         {
+            hint.transform.parent.gameObject.SetActive(!storage.gameObject.activeSelf);
+            if (storage.gameObject.activeSelf) return;
             if (hovered >= 0 && !field.IsEmpty(hovered))
             {
                 hint.text = field.Progress(hovered, now) >= 1 ? "Нажмите, чтобы собрать урожай" : "Урожай ещё растёт";

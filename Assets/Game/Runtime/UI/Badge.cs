@@ -8,6 +8,14 @@ namespace Farm
     {
         public enum Kind { Seed, Crop, Hint }
         [SerializeField] Kind kind;
+        ProduceIcon produce;
+
+        public void SetProduce(ProduceIcon value)
+        {
+            if (produce == value) return;
+            produce = value;
+            SetVerticesDirty();
+        }
 
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
@@ -28,6 +36,21 @@ namespace Farm
                 Oval(icon + new Vector2(-5,-1),new(6,10),-38,new Color32(197,119,51,255));
                 Oval(icon + new Vector2(6,9),new(10,4),28,new Color32(82,142,38,255));
                 Oval(icon + new Vector2(-5,9),new(7,3),-32,new Color32(119,168,34,255));
+            }
+            else if (produce == ProduceIcon.Cabbage)
+            {
+                var outer = new Color32(52,119,51,255);
+                var inner = new Color32(126,185,52,255);
+                var light = new Color32(201,226,94,255);
+                Oval(icon, new(14,15), 0, outer);
+                Oval(icon + new Vector2(0,3), new(13,12), 0, inner);
+                Oval(icon + new Vector2(-1,5), new(10,9), 18, light);
+                Oval(icon + new Vector2(-8,-4), new(7,13), 44, outer);
+                Oval(icon + new Vector2(9,-3), new(7,13), -36, outer);
+                Oval(icon + new Vector2(-7,-3), new(5,12), 44, inner);
+                Oval(icon + new Vector2(7,-4), new(5,12), -42, inner);
+                Oval(icon + new Vector2(6,-5), new(1,9), -42, light);
+                Oval(icon + new Vector2(-5,-4), new(1,7), 46, light);
             }
             else
             {

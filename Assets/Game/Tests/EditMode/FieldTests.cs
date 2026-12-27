@@ -4,6 +4,180 @@ namespace Farm.Tests
 {
     public class FieldTests
     {
+        static readonly Mutation Fertility = new("fertility", "Плодовитость", 100, 100, 1);
+
+        [TestCase(24, 25)]
+        [TestCase(25, 24)]
+        [TestCase(24, 24)]
+        [TestCase(25, 25)]
+        public void EachSeedRollsIndependentlyAndOnlyAffectsTheNextGeneration(int first, int second)
+        {
+            var rolls = new System.Collections.Generic.Queue<int>();
+            foreach (int value in new[] { first, second })
+            {
+                rolls.Enqueue(value);
+                if (value < 25) rolls.Enqueue(0);
+            }
+            var field = new Field(2, _ => rolls.Dequeue());
+            var crop = new CropType("A", 5, 2, 1, 25, mutationPool: new MutationPool(Fertility));
+            field.PlaceRipe(0, new Variety(crop));
+            Assert.IsTrue(field.TryHarvest(0, 0, out var result));
+            Assert.IsEmpty(rolls);
+            Assert.IsEmpty(result.Plant.Mutations);
+            Assert.AreEqual(1, field.Harvest);
+            Assert.AreEqual(2, field.Seeds);
+            Assert.AreEqual(first == second ? 1 : 2, result.Seeds.Count);
+            Assert.AreEqual(first == second ? 2 : 1, result.Seeds[0].Count);
+            Assert.AreEqual(result.Seeds.Count, field.SeedStorage.Slots.Count);
+            Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[0], 1));
+            Assert.IsTrue(field.TryPlant(1, field.SeedStorage.Slots[0], 1));
+            Assert.AreEqual(0, field.Seeds);
+            Assert.AreEqual(first < 25 ? 2 : 1, field.PlantedAt(0).FruitYield);
+            Assert.AreEqual(second < 25 ? 2 : 1, field.PlantedAt(1).FruitYield);
+            Assert.IsFalse(field.TryHarvest(0, 5.99));
+            foreach (int value in new[] { 99, 99, 99, 99 }) rolls.Enqueue(value);
+            Assert.IsTrue(field.TryHarvest(0, 6));
+            Assert.IsFalse(field.TryHarvest(0, 6));
+            Assert.IsTrue(field.TryHarvest(1, 6));
+            Assert.IsEmpty(rolls);
+            Assert.AreEqual(4, field.Seeds);
+            Assert.AreEqual(3 + (first < 25 ? 1 : 0) + (second < 25 ? 1 : 0), field.Harvest);
+            Assert.AreEqual(first == second ? 1 : 2, field.SeedStorage.Slots.Count);
+            Assert.AreEqual(1, field.FruitStorage.Slots.Count);
+            Assert.AreEqual(field.Harvest, field.FruitStorage.Slots[0].Count);
+            Assert.IsEmpty(field.FruitStorage.Slots[0].Variety.Mutations);
+        }
+
+        [Test]
+        public void MutatedHarvestFirstMergesWithLaterPlainFruitButNotWithOtherCrops()
+        {
+            var field = new Field(3, _ => 99);
+            var carrot = new CropType("Морковка", 5, 2, 1, 25, mutationPool: new MutationPool(Fertility));
+            var cabbage = new CropType("Капуста", 10, 2, 1, 25, mutationPool: carrot.MutationPool);
+            field.PlaceRipe(0, new Variety(carrot, Fertility.Id));
+            field.PlaceRipe(1, new Variety(carrot));
+            field.PlaceRipe(2, new Variety(cabbage, Fertility.Id));
+            for (int i = 0; i < 3; i++) Assert.IsTrue(field.TryHarvest(i, 0));
+
+            var fruits = field.FruitStorage.Slots;
+            Assert.AreEqual(2, fruits.Count);
+            Assert.AreSame(carrot, fruits[0].Variety.Crop);
+            Assert.AreEqual(3, fruits[0].Count);
+            Assert.AreSame(cabbage, fruits[1].Variety.Crop);
+            Assert.AreEqual(2, fruits[1].Count);
+            foreach (var slot in fruits) Assert.IsEmpty(slot.Variety.Mutations);
+            var seeds = field.SeedStorage.Slots;
+            Assert.AreEqual(3, seeds.Count);
+            Assert.AreEqual("Плодовитость", seeds[0].Variety.MutationNames);
+            Assert.IsEmpty(seeds[1].Variety.Mutations);
+            Assert.AreEqual("Плодовитость", seeds[2].Variety.MutationNames);
+        }
+
+        [Test]
+        public void FertilityPassesToBothSeedsAndDoesNotStack()
+        {
+            var field = new Field(1, _ => 0);
+            var crop = new CropType("A", 5, 2, 3, 100, mutationPool: new MutationPool(Fertility));
+            field.SeedStorage.Add(new Variety(crop, Fertility.Id), 1);
+            for (int generation = 0; generation < 3; generation++)
+            {
+                Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[0], generation * 5));
+                Assert.AreEqual("Плодовитость", field.PlantedAt(0).MutationNames);
+                Assert.IsTrue(field.TryHarvest(0, (generation + 1) * 5, out var result));
+                Assert.AreEqual(1, result.Seeds.Count);
+                Assert.AreEqual(2, result.Seeds[0].Count);
+                Assert.AreEqual(1, field.SeedStorage.Slots.Count);
+                var slot = field.SeedStorage.Slots[0];
+                Assert.AreEqual(generation + 2, slot.Count);
+                CollectionAssert.AreEqual(new[] { "fertility" }, slot.Variety.Mutations);
+                Assert.AreEqual(4, slot.Variety.FruitYield);
+                Assert.AreEqual(4 * (generation + 1), field.Harvest);
+            }
+        }
+
+        [Test]
+        public void SelectionUsesWeightsAndEachSeedInheritsIndependently()
+        {
+            var pool = new MutationPool(Fertility, new Mutation("second", "B", 50, 50, 2));
+            var crop = new CropType("A", 1, 2, 1, 25, mutationPool: pool);
+            var rolls = new System.Collections.Generic.Queue<int>(new[] { 0, 100, 0, 99, 49, 99, 50, 99 });
+            var field = new Field(1, _ => rolls.Dequeue());
+            field.PlaceRipe(0, new Variety(crop, "fertility"));
+            Assert.IsTrue(field.TryUse(0, 0));
+            Assert.AreEqual(2, field.Harvest);
+            Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[0], 0));
+            Assert.AreEqual(4, field.PlantedAt(0).FruitYield);
+            Assert.IsTrue(field.TryHarvest(0, 1, out var result));
+            Assert.IsEmpty(rolls);
+            Assert.AreEqual(2, field.SeedStorage.Slots.Count);
+            Assert.AreEqual(4, result.Seeds[0].Variety.FruitYield);
+            Assert.AreEqual(2, result.Seeds[1].Variety.FruitYield);
+            Assert.Throws<System.ArgumentException>(() => new MutationPool(Fertility, Fertility));
+            Assert.Throws<System.ArgumentException>(() => new MutationPool(new Mutation("x", "X", 1, 101, 0)));
+        }
+
+        [Test]
+        public void TwoStartingCropsKeepSeparateHarvestAndGrowthTimes()
+        {
+            var field = new Field(2);
+            var carrot = new Variety(new CropType("Морковка", 5, 2, 1, 25));
+            var cabbage = new Variety(new CropType("Капуста", 10, 2, 1, 25));
+            field.PlaceRipe(0, carrot);
+            Assert.Throws<System.InvalidOperationException>(() => field.PlaceRipe(0, cabbage));
+            field.PlaceRipe(1, cabbage);
+            Assert.IsTrue(field.TryHarvest(0, 0));
+            Assert.IsTrue(field.TryHarvest(1, 0));
+            Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[1], 0));
+            Assert.IsTrue(field.TryPlant(1, field.SeedStorage.Slots[0], 0));
+            Assert.IsTrue(field.TryHarvest(1, 5));
+            Assert.AreEqual(.5, field.Progress(0, 5));
+            Assert.IsFalse(field.TryHarvest(0, 9.999));
+            Assert.IsTrue(field.TryHarvest(0, 10));
+            Assert.AreEqual(2, field.FruitStorage.Slots[1].Count);
+            Assert.AreEqual(3, field.SeedStorage.Slots[1].Count);
+        }
+
+        [Test]
+        public void SeedsGroupByTypeAndMutationSetOnly()
+        {
+            var stock = new Storage();
+            var type = new CropType("A", 5, 2, 1, 25);
+            stock.Add(new Variety(type, "B", "A"), 2);
+            stock.Add(new Variety(type, "A", "B"), 3);
+            stock.Add(new Variety(type), 1);
+            stock.Add(new Variety(type, "A"), 1);
+            stock.Add(new Variety(new CropType("A", 5, 2, 1, 25)), 1);
+            Assert.AreEqual(4, stock.Slots.Count);
+            Assert.AreEqual(5, stock.Slots[0].Count);
+            Assert.AreEqual(8, stock.Total);
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => stock.Add(new Variety(type), 0));
+        }
+
+        [Test]
+        public void PlantConsumesOnlyTheChosenSeedAndHarvestRestoresItsVariety()
+        {
+            var field = new Field(2, 5, 2, 1, 0);
+            var variety = new Variety(new CropType("B", 10, 3, 2, 25), "A");
+            field.SeedStorage.Add(variety, 1);
+            var seed = field.SeedStorage.Slots[0];
+            Assert.IsFalse(field.TryPlant(0, seed, 0));
+            Assert.IsTrue(field.TryHarvest(0, 0));
+            Assert.IsFalse(field.TryPlant(0, field.FruitStorage.Slots[0], 0));
+            Assert.IsTrue(field.TryPlant(1, seed, 0));
+            Assert.IsFalse(field.TryPlant(0, seed, 0));
+            Assert.AreEqual(1, field.SeedStorage.Slots.Count);
+            Assert.AreEqual(2, field.Seeds);
+            Assert.AreEqual(1, field.Harvest);
+            Assert.IsFalse(field.TryHarvest(1, 9.99));
+            Assert.IsTrue(field.TryHarvest(1, 10));
+            Assert.IsFalse(field.TryHarvest(1, 10));
+            Assert.AreSame(variety, field.SeedStorage.Slots[1].Variety);
+            Assert.AreEqual(3, field.SeedStorage.Slots[1].Count);
+            Assert.AreEqual(2, field.FruitStorage.Slots[1].Count);
+            Assert.AreEqual(5, field.Seeds);
+            Assert.AreEqual(3, field.Harvest);
+        }
+
         [Test]
         public void StartsWithOneRipeCropAndNoFreeSeeds()
         {

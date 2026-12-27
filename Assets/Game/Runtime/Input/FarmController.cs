@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -6,25 +7,39 @@ namespace Farm
     public sealed class FarmController : MonoBehaviour
     {
         [SerializeField] Camera fieldCamera;
-        [SerializeField] Crop crop;
+        [System.Serializable]
+        struct StartingPlant
+        {
+            [SerializeField] Crop crop;
+            [SerializeField] int plot;
+            public Crop Crop => crop;
+            public int Plot => plot;
+        }
+        [SerializeField] StartingPlant[] startingPlants;
         [SerializeField] FarmHud hud;
         [SerializeField] Transform[] beds;
         [SerializeField] Transform selection;
-        [SerializeField] int firstPlot;
+        readonly Dictionary<CropType, CropView> models = new();
         CropView[] plants;
         InputAction click;
+        int pendingPlot = -1;
+        HarvestResult pendingHarvest;
         public Field State { get; private set; }
 
         void Awake()
         {
-            State = new Field(beds.Length, crop.GrowthSeconds, crop.SeedYield, crop.CropYield, firstPlot);
+            State = new Field(beds.Length, limit => Random.Range(0, limit));
             plants = new CropView[beds.Length];
-            for (int i = 0; i < beds.Length; i++)
+            foreach (var entry in startingPlants)
             {
-                plants[i] = Instantiate(crop.Model, beds[i]);
-                plants[i].gameObject.SetActive(!State.IsEmpty(i));
+                if (!entry.Crop || !entry.Crop.Model)
+                    throw new System.InvalidOperationException($"Missing crop or model on plot {entry.Plot}.");
+                var type = entry.Crop.Type;
+                models[type] = entry.Crop.Model;
+                State.PlaceRipe(entry.Plot, new Variety(type));
+                plants[entry.Plot] = Instantiate(entry.Crop.Model, beds[entry.Plot]);
             }
-            hud.Refresh(State, crop);
+            hud.Bind(State, Plant);
             FitCamera();
             click = new InputAction("Use plot", InputActionType.Button, "<Pointer>/press");
             click.performed += OnPress;
@@ -37,10 +52,41 @@ namespace Farm
         void OnPress(InputAction.CallbackContext context)
         {
             if (context.control.device is not Pointer pointer) return;
-            int plot = Pick(pointer.position.ReadValue());
-            if (plot < 0 || !State.TryUse(plot, Time.realtimeSinceStartupAsDouble)) return;
-            plants[plot].gameObject.SetActive(!State.IsEmpty(plot));
-            hud.Refresh(State, crop);
+            var position = pointer.position.ReadValue();
+            if (pendingHarvest != null || pendingPlot >= 0 || hud.BlocksField(position)) return;
+            int plot = Pick(position);
+            if (plot < 0) return;
+            if (State.IsEmpty(plot))
+            {
+                pendingPlot = plot;
+                return;
+            }
+            if (!State.TryHarvest(plot, Time.realtimeSinceStartupAsDouble, out pendingHarvest)) return;
+            Destroy(plants[plot].gameObject);
+            plants[plot] = null;
+            hud.Refresh();
+        }
+
+        void LateUpdate()
+        {
+            // Let the UI finish processing the opening press before exposing the confirm button.
+            if (pendingHarvest != null)
+            {
+                hud.ShowHarvest(pendingHarvest);
+                pendingHarvest = null;
+            }
+            if (pendingPlot < 0) return;
+            hud.ChooseSeed(pendingPlot);
+            pendingPlot = -1;
+        }
+
+        void Plant(int plot, Storage.Slot seed)
+        {
+            var model = models[seed.Variety.Crop];
+            if (!State.TryPlant(plot, seed, Time.realtimeSinceStartupAsDouble)) return;
+            plants[plot] = Instantiate(model, beds[plot]);
+            plants[plot].Show(0, Time.realtimeSinceStartup);
+            hud.Refresh();
         }
 
         void FitCamera()
@@ -53,7 +99,9 @@ namespace Farm
             FitCamera();
             double now = Time.realtimeSinceStartupAsDouble;
             var pointer = Pointer.current;
-            int hovered = pointer != null ? Pick(pointer.position.ReadValue()) : -1;
+            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true) hud.CloseStorage();
+            Vector2 position = pointer != null ? pointer.position.ReadValue() : default;
+            int hovered = pointer != null && !hud.BlocksField(position) ? Pick(position) : -1;
             selection.gameObject.SetActive(hovered >= 0);
             if (hovered >= 0) selection.position = beds[hovered].position;
             hud.Guide(State, hovered, now);
