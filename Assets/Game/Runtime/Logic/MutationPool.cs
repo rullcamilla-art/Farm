@@ -23,12 +23,13 @@ namespace Farm
                 if (!byId.TryAdd(entry.Id, entry))
                     throw new ArgumentException($"Duplicate mutation ID: {entry.Id}.");
                 if (entry.Weight <= 0 || entry.InheritanceChance < 0 ||
-                    entry.InheritanceChance > 100 || entry.ExtraFruits < 0)
+                    entry.InheritanceChance > 100 || entry.ExtraFruits < 0 || entry.SaleMultiplier < 1)
                     throw new ArgumentException($"Invalid mutation parameters: {entry.Id}.");
                 totalWeight = checked(totalWeight + entry.Weight);
             }
         }
 
+        public IEnumerable<string> Ids => byId.Keys;
         public Mutation Find(string id) => byId.TryGetValue(id, out var entry) ? entry : null;
 
         public Variety CreateSeed(Variety plant, Func<int, int> roll)

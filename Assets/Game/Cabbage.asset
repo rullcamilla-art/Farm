@@ -12,11 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8384af30b41e919438e0a762c00e4997, type: 3}
   m_Name: Cabbage
   m_EditorClassIdentifier: Game.Runtime::Farm.Crop
+  id: cabbage
   displayName: "\u041A\u0430\u043F\u0443\u0441\u0442\u0430"
   growthSeconds: 10
   seedYield: 2
   cropYield: 1
   mutationChance: 25
+  seedPrice: 100
+  fruitPrice: 20
   mutations: {fileID: 11400000, guid: df458b4790044d32af21ac3528a4951a, type: 2}
   model: {fileID: 4139649399021217015, guid: 1abee1b07757d4747b752d42b452725b, type: 3}
   icon: 1

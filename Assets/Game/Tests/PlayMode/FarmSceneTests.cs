@@ -1,4 +1,5 @@
 using System.Collections;
+using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -11,6 +12,142 @@ namespace Farm.Tests
 {
     public class FarmSceneTests
     {
+        string directory;
+
+        [SetUp]
+        public void SetUp()
+        {
+            directory = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath,
+                System.Guid.NewGuid().ToString("N"))).FullName;
+            WriteTables();
+        }
+
+        void WriteTables(int growth = 5, int chance = 25, int bonus = 1, int seedPrice = 50, int cabbageGrowth = 10)
+        {
+            File.WriteAllText(Path.Combine(directory, BalanceTables.Plants),
+                $@"| Растение | Время роста, с | Плодов за сбор | Семян за сбор | Шанс мутации | ID | Стоимость продажи плода | Стоимость покупки семян | Урон атаки | Скорость атаки, с/атака | Время роста в бою, раунды |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [[Морковка]] | {growth} | 1 | 2 | {chance}% | carrot | 10 | {seedPrice} | 1 | 5 | 0 |
+| [[Капуста]] | {cabbageGrowth} | 1 | 2 | {chance}% | cabbage | 20 | 100 | 3 | 10 | 2 |");
+            File.WriteAllText(Path.Combine(directory, BalanceTables.Mutations),
+                $@"| Мутация | Доп. плоды | Вес | Шанс наследования | ID | Множитель продажи плода |
+|---|---|---|---|---|---|
+| [[Плодовитость]] | {bonus} | 100 | 100% | fertility | 1 |
+| [[Золотая лихорадка]] | 0 | 1 | 100% | gold_rush | 2 |");
+        }
+
+        [TearDown]
+        public void Clean()
+        {
+            File.Delete(Path.Combine(directory, BalanceTables.Plants));
+            File.Delete(Path.Combine(directory, BalanceTables.Mutations));
+            Directory.Delete(directory);
+        }
+
+        // Scenario timings must not depend on the designer's current tuning.
+        FarmController SampleFarm()
+        {
+            var game = Object.FindAnyObjectByType<FarmController>();
+            Assert.IsTrue(game.LoadBalance(directory, true));
+            return game;
+        }
+
+        [UnityTest]
+        public IEnumerator ShopRefreshesPricesAndSeparatesGoldFromPlainFruit()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var game = SampleFarm();
+            var field = game.State;
+            var hud = Object.FindAnyObjectByType<FarmHud>();
+            var market = hud.transform.Find("Market");
+            var panel = market.Find("Window/Panel");
+            void Press(string path) => panel.Find(path).GetComponent<Button>().onClick.Invoke();
+            string Label(string path) => panel.Find(path).GetComponent<Text>().text;
+            var crop = field.PlantedAt(9).Crop;
+            field.FruitStorage.Add(new Variety(crop), 1);
+            field.FruitStorage.Add(new Variety(crop, "gold_rush"), 1);
+            market.Find("Shop").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual("10", Label("Row1/Price"));
+            Assert.AreEqual("20", Label("Row2/Price"));
+            Press("Row2/Trade");
+            Assert.AreEqual(20, field.Coins);
+            Assert.AreEqual(1, field.Harvest);
+            Assert.IsFalse(field.FruitStorage.Slots[0].Variety.IsGolden);
+            Press("Row1/Trade");
+            Assert.IsTrue(panel.Find("Empty").gameObject.activeInHierarchy);
+            Assert.AreEqual(30, field.Coins);
+            Press("Buy");
+            var buy = panel.Find("Row1/Trade").GetComponent<Button>();
+            Assert.IsFalse(buy.interactable);
+            WriteTables(seedPrice: 30);
+            Assert.IsTrue(game.LoadBalance(directory));
+            Assert.IsTrue(buy.interactable);
+            Assert.AreEqual("30", Label("Row1/Price"));
+            Press("Row1/Trade");
+            Assert.IsFalse(buy.interactable);
+            Assert.AreEqual(0, field.Coins);
+            Assert.AreEqual(1, field.Seeds);
+            Assert.IsEmpty(field.SeedStorage.Slots[0].Variety.Mutations);
+            Press("Close");
+            hud.ChooseSeed(0);
+            hud.transform.Find("Storage/Panel/Plant").GetComponent<Button>().onClick.Invoke();
+            Assert.AreSame(crop, field.PlantedAt(0).Crop);
+            Assert.AreEqual(0, field.Seeds);
+        }
+
+        [UnityTest]
+        public IEnumerator F5ReloadsOpenSeedDetailsAndRejectsBrokenTables()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var game = SampleFarm();
+            var field = game.State;
+            var hud = Object.FindAnyObjectByType<FarmHud>();
+            var crop = field.PlantedAt(9).Crop;
+            field.SeedStorage.Add(new Variety(crop, "fertility"), 3);
+            hud.ChooseSeed(0);
+            string Label(string path) => hud.transform.Find(path).GetComponent<Text>().text;
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var background = InputSystem.settings.backgroundBehavior;
+            IEnumerator PressF5()
+            {
+                InputState.Change(keyboard, new KeyboardState(Key.F5), InputUpdateType.Dynamic);
+                Assert.IsTrue(keyboard.f5Key.isPressed);
+                yield return null;
+                InputState.Change(keyboard, new KeyboardState(), InputUpdateType.Dynamic);
+                yield return null;
+            }
+            try
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                WriteTables(15, 75, 4);
+                yield return PressF5();
+                Assert.AreEqual("Баланс обновлён", Label("Hint/Label"));
+                Assert.AreEqual("15 сек.", Label("Storage/Panel/Details/growth"));
+                Assert.AreEqual("75%", Label("Storage/Panel/Details/chance"));
+                Assert.AreEqual("5", Label("Storage/Panel/Details/fruits"));
+                Assert.AreEqual(1, field.Progress(9, 0));
+                WriteTables(28, 101, 9);
+                yield return PressF5();
+                StringAssert.Contains("Растения.md, строка 3", Label("Hint/Label"));
+                Assert.AreEqual(15, crop.GrowthSeconds);
+                Assert.AreEqual(5, field.SeedStorage.Slots[0].Variety.FruitYield);
+                WriteTables(9, 0, 3);
+                yield return PressF5();
+                Assert.AreEqual(9, crop.GrowthSeconds);
+                Assert.AreEqual(3, field.Seeds);
+                hud.transform.Find("Storage/Panel/Plant").GetComponent<Button>().onClick.Invoke();
+                Assert.AreEqual(4, field.PlantedAt(0).FruitYield);
+                Assert.AreEqual(2, field.Seeds);
+            }
+            finally
+            {
+                InputSystem.settings.backgroundBehavior = background;
+                InputSystem.RemoveDevice(keyboard);
+            }
+        }
+
         [UnityTest]
         public IEnumerator FertilityAppearsInHarvestAndSeedDetailsForBothCrops()
         {
@@ -18,7 +155,7 @@ namespace Farm.Tests
             {
                 yield return SceneManager.LoadSceneAsync("Farm");
                 yield return null;
-                var field = Object.FindAnyObjectByType<FarmController>().State;
+                var field = SampleFarm().State;
                 var hud = Object.FindAnyObjectByType<FarmHud>();
                 var window = hud.transform.Find("Storage/Panel");
                 void Press(string path) => window.Find(path).GetComponent<Button>().onClick.Invoke();
@@ -62,7 +199,7 @@ namespace Farm.Tests
         {
             yield return SceneManager.LoadSceneAsync("Farm");
             yield return null;
-            var field = Object.FindAnyObjectByType<FarmController>().State;
+            var field = SampleFarm().State;
             var hud = Object.FindAnyObjectByType<FarmHud>();
             var type = field.PlantedAt(9).Crop;
             foreach (string mutation in new[] { "A", "B", "C", "D" })
@@ -83,11 +220,190 @@ namespace Farm.Tests
         }
 
         [UnityTest]
+        public IEnumerator MutationFramesSplitThePerimeterAndRefreshOnGrowingPlants()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var game = SampleFarm();
+            var field = game.State;
+            var hud = Object.FindAnyObjectByType<FarmHud>();
+            var carrot = field.PlantedAt(9).Crop;
+            void Plant(int index, params string[] mutations)
+            {
+                field.SeedStorage.Add(new Variety(carrot, mutations), 1);
+                hud.ChooseSeed(index);
+                hud.transform.Find("Storage/Panel/Plant").GetComponent<Button>().onClick.Invoke();
+            }
+            Mesh Frame(int index) => game.transform.GetChild(index).GetComponentInChildren<CropView>()
+                .transform.Find("MutationFrame")?.GetComponent<MeshFilter>().sharedMesh;
+
+            Plant(0, "fertility");
+            Plant(1, "gold_rush", "fertility", "fertility");
+            Assert.IsNull(Frame(9));
+            Assert.Less(field.Progress(1, Time.realtimeSinceStartupAsDouble), 1);
+            Assert.AreEqual(Frame(0).colors[1], Frame(1).colors[1]);
+            Assert.AreNotEqual(Frame(1).colors[1], Frame(1).colors[^2]);
+            var original = Frame(0).colors[1];
+            File.WriteAllText(Path.Combine(directory, BalanceTables.Mutations),
+                @"| Мутация | Доп. плоды | Вес | Шанс наследования | ID | Множитель продажи плода | Цвет грядки |
+|---|---|---|---|---|---|---|
+| Плодовитость | 1 | 1 | 100% | fertility | 1 | #11CCFF |
+| Золотая лихорадка | 0 | 1 | 100% | gold_rush | 2 | Золотой |
+| Бонус | 0 | 1 | 100% | bonus | 1 | Фиолетовый |");
+            Assert.IsTrue(game.LoadBalance(directory));
+            Assert.AreNotEqual(original, Frame(0).colors[1]);
+            Plant(2, "gold_rush", "fertility", "bonus");
+            for (int plot = 0; plot < 3; plot++)
+            {
+                var mesh = Frame(plot);
+                var points = mesh.vertices;
+                var colors = mesh.colors;
+                var lengths = new System.Collections.Generic.Dictionary<Color, float>();
+                Vector3 Middle(int i) => (points[i + 1] + points[i + 2]) / 2;
+                for (int i = 0; i < points.Length - 4; i += 4)
+                {
+                    float length = Vector3.Distance(Middle(i), Middle(i + 4));
+                    if (length == 0) continue;
+                    Assert.AreEqual(colors[i + 1], colors[i + 5], "Each span must use a single color");
+                    lengths.TryGetValue(colors[i + 1], out float sum);
+                    lengths[colors[i + 1]] = sum + length;
+                }
+                Assert.AreEqual(plot + 1, lengths.Count);
+                foreach (float length in lengths.Values)
+                    Assert.AreEqual(6.7f / lengths.Count, length, .01f);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BrushFiltersPlotsSupportsClicksAndDraggingAndCanBeBought()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            WriteTables(growth: 1, cabbageGrowth: 1);
+            var game = SampleFarm();
+            var field = game.State;
+            var hud = Object.FindAnyObjectByType<FarmHud>();
+            var carrot = field.PlantedAt(9).Crop;
+            var cabbage = field.PlantedAt(6).Crop;
+            Transform Ui(string path) => hud.transform.Find(path);
+            void Press(string path) => Ui(path).GetComponent<Button>().onClick.Invoke();
+            string Label(string path) => Ui(path).GetComponent<Text>().text;
+            Vector2 Bed(int index) => Camera.main.WorldToScreenPoint(game.transform.GetChild(index).position);
+            bool Marked(int index) => Ui($"Harvest{index}")?.gameObject.activeInHierarchy == true;
+            bool Dimmed(int index)
+            {
+                var block = new MaterialPropertyBlock();
+                game.transform.GetChild(index).GetComponentInChildren<CropView>()
+                    .GetComponentInChildren<MeshRenderer>().GetPropertyBlock(block);
+                return block.GetFloat("_Dim") == 1;
+            }
+            void Plant(int index, CropType crop, string mutation)
+            {
+                field.SeedStorage.Add(new Variety(crop, mutation), 1);
+                hud.ChooseSeed(index);
+                Press("Storage/Panel/Plant");
+            }
+            Plant(4, carrot, "fertility");
+            Plant(10, carrot, "gold_rush");
+            Plant(1, cabbage, "fertility");
+            Plant(14, cabbage, "gold_rush");
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var background = InputSystem.settings.backgroundBehavior;
+            IEnumerator Stroke(Vector2 start, Vector2 end)
+            {
+                var down = new MouseState { position = start };
+                var up = new MouseState { position = end };
+                InputState.Change(mouse, down, InputUpdateType.Dynamic);
+                InputState.Change(mouse, down.WithButton(MouseButton.Left), InputUpdateType.Dynamic);
+                yield return null;
+                Assert.IsTrue(mouse.leftButton.isPressed, "Virtual mouse did not receive the press");
+                if (start != end)
+                {
+                    InputState.Change(mouse, up.WithButton(MouseButton.Left), InputUpdateType.Dynamic);
+                    yield return null;
+                }
+                InputState.Change(mouse, up.WithButton(MouseButton.Left, false), InputUpdateType.Dynamic);
+                yield return null;
+                yield return null;
+            }
+            IEnumerator Click(Vector2 point) => Stroke(point, point);
+            try
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                Canvas.ForceUpdateCanvases();
+                Assert.AreEqual("3", Label("Brush/Count"));
+                yield return Click(Ui("Brush").position);
+                Assert.IsTrue(hud.Crossing);
+                Assert.IsFalse(Marked(9));
+                Assert.IsTrue(Dimmed(9));
+                yield return Click(Bed(9));
+                Assert.AreEqual(-1, hud.FirstParent);
+                Assert.AreEqual(0, field.Harvest);
+                yield return new WaitForSecondsRealtime(1.1f);
+                Assert.IsTrue(Marked(4) && Marked(10) && Marked(1) && Marked(14));
+                Assert.IsFalse(Dimmed(4));
+                yield return Click(Ui("Harvest4").position);
+                Assert.AreEqual(4, hud.FirstParent);
+                Assert.IsTrue(Marked(4) && Marked(10));
+                Assert.IsFalse(Marked(1) || Marked(14));
+                Assert.IsTrue(Dimmed(14));
+                yield return Click(Bed(1));
+                Assert.AreEqual(4, hud.FirstParent);
+                yield return Click(Ui("Brush").position);
+                Assert.IsFalse(hud.Crossing);
+                Assert.IsTrue(Marked(9));
+                Assert.IsFalse(Dimmed(14));
+                Assert.AreEqual(3, field.Brushes);
+                yield return Click(Ui("Brush").position);
+                yield return Click(Bed(4));
+                yield return Click(Bed(10));
+                Assert.IsFalse(hud.Crossing);
+                Assert.AreEqual("Скрещивание", Label("Storage/Panel/Title"));
+                Assert.AreEqual("× 2", Label("Storage/Panel/Row1/Item/Quantity"));
+                StringAssert.Contains("Золотой плод", Label("Storage/Panel/Row2/Item/Name"));
+                StringAssert.Contains("Плодовитость, Золотая лихорадка", Label("Storage/Panel/Row3/Item/Name"));
+                Assert.AreEqual("× 2", Label("Storage/Panel/Row3/Item/Quantity"));
+                Assert.IsTrue(field.IsEmpty(4) && field.IsEmpty(10));
+                Assert.IsNull(game.transform.GetChild(4).GetComponentInChildren<CropView>());
+                Assert.IsNull(game.transform.GetChild(10).GetComponentInChildren<CropView>());
+                Assert.IsFalse(Marked(4) || Marked(10));
+                Assert.AreEqual("2", Label("Brush/Count"));
+                Press("Storage/Panel/Plant");
+                yield return null;
+                yield return Click(Ui("Brush").position);
+                yield return Stroke(Bed(1), Bed(14));
+                Assert.IsTrue(field.IsEmpty(1) && field.IsEmpty(14));
+                Assert.AreEqual(1, field.Brushes);
+                Assert.AreEqual(6, field.Harvest);
+                Assert.AreEqual(4, field.Seeds);
+                Press("Storage/Panel/Plant");
+                Press("Market/Shop");
+                const string panel = "Market/Window/Panel/";
+                Press(panel + "Sell");
+                Press(panel + "Row4/Trade");
+                Press(panel + "Row1/Trade");
+                Assert.AreEqual(50, field.Coins);
+                Press(panel + "Buy");
+                Assert.AreEqual("50", Label(panel + "Row3/Price"));
+                Press(panel + "Row3/Trade");
+                Assert.AreEqual(0, field.Coins);
+                Assert.AreEqual("2", Label("Brush/Count"));
+                Assert.IsFalse(Ui(panel + "Row3/Trade").GetComponent<Button>().interactable);
+            }
+            finally
+            {
+                InputSystem.settings.backgroundBehavior = background;
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator MouseCanHarvestPlantAndHarvestAgain()
         {
             yield return SceneManager.LoadSceneAsync("Farm");
             yield return null;
-            var game = Object.FindAnyObjectByType<FarmController>();
+            WriteTables(chance: 0);
+            var game = SampleFarm();
             var camera = Camera.main;
             var field = game.State;
             Assert.AreEqual(16, field.Count);
@@ -97,7 +413,20 @@ namespace Farm.Tests
             Assert.AreEqual(ProduceIcon.Cabbage, cabbage.Icon);
             Assert.AreEqual(1, field.Progress(6, 0));
             Vector2 Center(int index) => camera.WorldToScreenPoint(game.transform.GetChild(index).position);
+            GameObject Marker(int plot) => GameObject.Find($"FarmHUD/Harvest{plot}");
+            Vector2 MarkerCenter(int plot)
+            {
+                var marker = Marker(plot);
+                Assert.IsNotNull(marker, $"Missing harvest marker on plot {plot}");
+                Vector2 position = marker.transform.position;
+                Assert.Greater(position.y, Center(plot).y);
+                Assert.AreEqual(plot, game.Pick(position));
+                return position;
+            }
             for (int i=0;i<16;i++) Assert.AreEqual(i, game.Pick(Center(i)));
+            MarkerCenter(6);
+            MarkerCenter(9);
+            Assert.IsNull(Marker(0));
             var mouse = InputSystem.AddDevice<Mouse>();
             const string panel = "FarmHUD/Storage/Panel";
             var window = GameObject.Find("FarmHUD").transform.Find("Storage/Panel");
@@ -137,7 +466,8 @@ namespace Farm.Tests
                 Assert.AreEqual(0,field.Harvest);
                 yield return ButtonAt(panel + "/Close");
                 Assert.IsFalse(window.gameObject.activeInHierarchy);
-                yield return Click(9);
+                yield return ClickAt(MarkerCenter(9));
+                Assert.IsNull(Marker(9));
                 Assert.AreEqual(1,field.Harvest);
                 Assert.AreEqual(2,field.Seeds);
                 Assert.AreEqual("2", GameObject.Find("FarmHUD/Seed/Count").GetComponent<Text>().text);
@@ -153,12 +483,14 @@ namespace Farm.Tests
                 Assert.AreEqual("× 1", Label("Row1/Item/Quantity"));
                 Assert.IsFalse(Visible("Plant"));
                 yield return ButtonAt(panel + "/Close");
+                Assert.IsFalse(window.gameObject.activeInHierarchy, "Fruit storage should close before planting");
+                Assert.IsFalse(Object.FindAnyObjectByType<FarmHud>().BlocksField(Center(0)), $"Plot 0 covered at {Screen.width} x {Screen.height}");
                 yield return Click(0);
                 Assert.AreEqual("Хранилище семян", Label("Title"));
                 Assert.AreEqual($"× {first.Count}", Label("Row1/Item/Quantity"));
                 Assert.AreEqual("5 сек.", Label("Details/growth"));
-                Assert.AreEqual("25%", Label("Details/chance"));
-                Assert.AreEqual(first.Variety.Mutations.Count == 0 ? "Нет" : "Плодовитость", Label("Details/mutations"));
+                Assert.AreEqual("0%", Label("Details/chance"));
+                Assert.AreEqual(first.Variety.Mutations.Count == 0 ? "Нет" : first.Variety.MutationNames, Label("Details/mutations"));
                 Assert.AreEqual("2", Label("Details/seeds"));
                 Assert.AreEqual(first.Variety.FruitYield.ToString(), Label("Details/fruits"));
                 yield return ButtonAt(panel + "/Close");
@@ -171,11 +503,15 @@ namespace Farm.Tests
                 Assert.IsFalse(field.IsEmpty(0));
                 Assert.AreSame(first.Variety, field.PlantedAt(0));
                 Assert.AreEqual(1,field.Seeds);
+                Assert.IsNull(Marker(0));
                 yield return Click(0);
                 Assert.AreEqual(1,field.Harvest);
                 int carrotYield = field.PlantedAt(0).FruitYield;
                 yield return new WaitForSecondsRealtime(5.1f);
+                MarkerCenter(0);
+                Assert.AreEqual(5, game.Pick(Center(5)));
                 yield return Click(0);
+                Assert.IsNull(Marker(0));
                 Assert.AreEqual(1 + carrotYield,field.Harvest);
                 Assert.AreEqual(3,field.Seeds);
                 Assert.IsTrue(field.IsEmpty(0));
@@ -200,7 +536,7 @@ namespace Farm.Tests
                 yield return Click(9);
                 yield return ButtonAt($"{panel}/Row{cabbageSeedIndex + 1}/Item");
                 Assert.AreEqual("10 сек.", Label("Details/growth"));
-                Assert.AreEqual("25%", Label("Details/chance"));
+                Assert.AreEqual("0%", Label("Details/chance"));
                 yield return ButtonAt(panel + "/Plant");
                 Assert.AreSame(cabbage, field.PlantedAt(9).Crop);
                 Assert.AreEqual(4, field.Seeds);
@@ -208,17 +544,44 @@ namespace Farm.Tests
                 Assert.AreEqual(cabbageSeedCount - 1, cabbageSeed.Count);
                 var plant = game.transform.GetChild(9).GetComponentInChildren<CropView>();
                 Assert.AreEqual("CabbageHead", plant.GetComponentInChildren<MeshFilter>().sharedMesh.name);
+                Assert.IsNull(Marker(9));
                 yield return Click(9);
                 Assert.AreEqual(2 + carrotYield, field.Harvest);
                 int cabbageYield = field.PlantedAt(9).FruitYield;
                 yield return new WaitForSecondsRealtime(10.1f);
-                yield return Click(9);
+                yield return ClickAt(MarkerCenter(9));
+                Assert.IsNull(Marker(9));
                 Assert.IsTrue(field.IsEmpty(9));
                 Assert.AreEqual(2 + carrotYield + cabbageYield, field.Harvest);
                 Assert.AreEqual(2, field.FruitStorage.Slots.Count);
                 Assert.AreEqual(1 + cabbageYield, field.FruitStorage.Slots[1].Count);
                 Assert.AreEqual(6, field.Seeds);
                 Assert.AreEqual($"× {cabbageYield}", Label("Row1/Item/Quantity"));
+                yield return ButtonAt(panel + "/Close");
+
+                const string shop = "FarmHUD/Market/Window/Panel";
+                string Coins() => GameObject.Find("FarmHUD/Market/Gold/Count").GetComponent<Text>().text;
+                Assert.AreEqual("0", Coins());
+                yield return ButtonAt("FarmHUD/Market/Shop");
+                yield return Click(0);
+                Assert.IsFalse(window.gameObject.activeInHierarchy);
+                yield return ButtonAt(shop + "/Row2/Trade");
+                yield return ButtonAt(shop + "/Row2/Trade");
+                Assert.AreEqual("40", Coins());
+                yield return ButtonAt(shop + "/Buy");
+                yield return ButtonAt(shop + "/Row1/Trade");
+                Assert.AreEqual("40", Coins());
+                Assert.AreEqual(6, field.Seeds);
+                yield return ButtonAt(shop + "/Sell");
+                yield return ButtonAt(shop + "/Row1/Trade");
+                Assert.AreEqual("50", Coins());
+                Assert.AreEqual(1, field.Harvest);
+                yield return ButtonAt(shop + "/Buy");
+                yield return ButtonAt(shop + "/Row1/Trade");
+                Assert.AreEqual("0", Coins());
+                Assert.AreEqual(7, field.Seeds);
+                yield return ButtonAt(shop + "/Close");
+                Assert.IsFalse(Object.FindAnyObjectByType<FarmHud>().BlocksField(Center(0)));
             }
             finally
             {

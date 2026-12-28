@@ -1,0 +1,61 @@
+# Изменения применятся при следующем входе в турнир.
+# Цена семени в удобрениях. ID берутся из таблицы растений.
+price carrot 2
+price cabbage 3
+
+# round НОМЕР и четыре строки сверху вниз. Точка = пустая клетка.
+# ID:возраст в полных раундах, без возраста = 0. Например, cabbage:2 уже выросла.
+# Для проверки конкретного поля оставьте у этого раунда только один вариант.
+round 1
+. . . .
+. carrot . .
+. . cabbage .
+. . . .
+
+round 1
+. . . .
+. carrot . .
+. . carrot .
+. . . .
+
+round 1
+. . . .
+carrot . . carrot
+. carrot . .
+. . cabbage:1 .
+
+round 2
+. carrot carrot .
+. . . .
+carrot . . carrot
+. cabbage:1 . .
+
+round 2
+. . carrot .
+carrot . . carrot
+. cabbage:1 . .
+carrot . . carrot
+
+round 2
+. carrot . carrot
+. . carrot .
+carrot . . .
+. . carrot .
+
+round 3
+. carrot carrot .
+. cabbage:2 . .
+carrot . . carrot
+. carrot . .
+
+round 3
+carrot . . carrot
+. cabbage:2 . .
+. . cabbage:2 .
+carrot . . carrot
+
+round 3
+carrot . . carrot
+. carrot carrot .
+. carrot carrot .
+carrot . . carrot

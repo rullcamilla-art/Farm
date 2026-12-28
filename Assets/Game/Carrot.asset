@@ -12,10 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8384af30b41e919438e0a762c00e4997, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Game.Runtime::Farm.Crop
+  id: carrot
   displayName: "\u041C\u043E\u0440\u043A\u043E\u0432\u043A\u0430"
   growthSeconds: 5
   seedYield: 2
   cropYield: 1
   mutationChance: 25
+  seedPrice: 50
+  fruitPrice: 10
   mutations: {fileID: 11400000, guid: df458b4790044d32af21ac3528a4951a, type: 2}
   model: {fileID: 413715137489240578, guid: e623b85b2646dad4b9c535cb2789833b, type: 3}
+  icon: 0

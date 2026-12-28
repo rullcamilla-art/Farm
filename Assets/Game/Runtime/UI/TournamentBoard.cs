@@ -1,0 +1,309 @@
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.UI;
+using static Farm.TournamentRules;
+using Shape = Farm.GardenGraphic.Shape;
+
+namespace Farm
+{
+    public sealed partial class TournamentWindow
+    {
+        sealed class Bed
+        {
+            public RectTransform Root, Plant, Progress, Shot;
+            public Text Growth;
+            public Fighter Content;
+        }
+
+        readonly Bed[] beds = new Bed[Cells*2];
+        readonly Text[] health = new Text[2], hits = new Text[2];
+        readonly RectTransform[] bars = new RectTransform[2];
+        readonly int[] lastHp = new int[2], hitAt = new int[2];
+        RectTransform boards;
+        Text banner, timer, drought;
+        GardenGraphic sunlight;
+
+        void BuildBoards()
+        {
+            Remove(boards);
+            boards = Node(stage,"Arena",0,0,350,770);
+            for (int side=0;side<2;side++)
+            {
+                bool ally = side==0;
+                int dir = ally ? -1 : 1;
+                var frame = Box(boards,ally ? "Player" : "Enemy",0,dir*179,314,307,Hex(0xE2A55E),22);
+                for (int j=0;j<4;j++)
+                {
+                    float x = j%2==0 ? -148 : 148, y = j<2 ? -140 : 140;
+                    for (int k=0;k<3;k++)
+                    {
+                        var leaf=Box(frame,"Leaf",x+Mathf.Sign(x)*9,y+k*12-12,44,44,
+                            k%2==0 ? Hex(0x67AF39) : Hex(0xA3D14A),0,Shape.Leaf);
+                        leaf.GetComponent<GardenGraphic>().variant = (k*36+25)*(int)Mathf.Sign(x);
+                    }
+                    Icon(frame,Shape.Flower,x+Mathf.Sign(x)*10,y,25);
+                }
+                for (int cell=0;cell<Cells;cell++)
+                {
+                    int index = cell;
+                    float x=(cell%4-1.5f)*74, y=(1.5f-cell/4)*72;
+                    var bed = new Bed();
+                    beds[side*Cells+cell] = bed;
+                    bed.Root = Box(frame,"Bed"+cell,x,y,70,68,Hex(0xB96C3D),12,Shape.Plot,ally);
+                    bed.Root.GetComponent<GardenGraphic>().variant=cell+side;
+                    if (ally) Listen(bed.Root,()=>ClickCell(index));
+                }
+                var header = Box(boards,"Health"+side,0,dir*359,324,44,Pine,21,Shape.Flat);
+                Icon(header,Shape.Heart,-140,0,30);
+                Label(header,ally ? "Вы" : "Соперник",-73,0,99,36,18,Cream,TextAnchor.MiddleLeft);
+                Box(header,"Track",66,0,175,29,Hex(0x442A22),13,Shape.Flat);
+                var fill = bars[side] = Box(header,"Fill",-19,0,170,24,ally ? Hex(0x68B539) : Hex(0xD9563D),12,Shape.Flat);
+                fill.pivot=new Vector2(0,.5f);
+                health[side] = Label(header,$"{MaxHealth} / {MaxHealth}",66,0,160,29,17,Color.white);
+                var outline = health[side].gameObject.AddComponent<Outline>();
+                outline.effectColor = new Color32(38,23,11,190);
+                lastHp[side]=MaxHealth;
+                hitAt[side]=-2000;
+                hits[side] = Label(boards,"",0,dir*285,150,48,32,Color.white);
+                hits[side].gameObject.AddComponent<Outline>().effectColor = Ink;
+            }
+            Box(boards,"Ribbon",0,0,292,41,Pine,20,Shape.Flat);
+            banner = Label(boards,"Расстановка",0,0,282,37,21,Cream);
+        }
+
+        void RefreshBeds()
+        {
+            for(int i=0;i<beds.Length;i++)
+            {
+                var bed=beds[i];
+                var fighter=i<Cells ? Run.Player[i] : Run.Enemy[i-Cells];
+                bed.Root.GetComponent<GardenGraphic>().color = i==selectedCell ? Honey : Hex(0xB96C3D);
+                if (bed.Content==fighter) continue;
+                bed.Content=fighter;
+                Remove(bed.Plant);
+                Remove(bed.Progress);
+                if (bed.Growth) Remove(bed.Growth.rectTransform);
+                if (fighter==null) continue;
+                int growth=fighter.Remaining;
+                bed.Plant=Produce(bed.Root,fighter.Crop,0,growth>0 ? 6 : 1,growth>0 ? 39 : 59);
+                if (growth>0)
+                {
+                    bed.Progress=Box(bed.Root,"Age",0,-18,57,20,Pine,9,Shape.Flat);
+                    bed.Growth=Label(bed.Root,$"{growth} р.",0,-18,56,20,15,Cream);
+                }
+                else
+                {
+                    bed.Progress=Box(bed.Root,"Cooldown",-26,-25,0,5,Honey,2,Shape.Flat);
+                    bed.Progress.pivot=new Vector2(0,.5f);
+                }
+            }
+        }
+
+        void ClickCell(int index)
+        {
+            if (Run.Phase!=BattlePhase.Planning || modal) return;
+            if (selectedCell>=0)
+            {
+                Run.Move(selectedCell,index);
+                selectedCell=-1;
+            }
+            else if (Run.Player[index]!=null)
+            {
+                selectedCell=index;
+                chosen=null;
+            }
+            else if (chosen!=null && Run.Plant(chosen,index))
+            {
+                if (chosen.Count==0) chosen=Run.Bag.FirstOrDefault();
+                page=chosen==null ? 0 : Run.Bag.ToList().IndexOf(chosen)/3;
+            }
+            else return;
+            Plan();
+        }
+
+        void Plan()
+        {
+            Remove(controls);
+            controls=Node(stage,"Planning",0,0,1030,780);
+            RefreshBeds();
+            var left=Box(controls,"Round",-346,224,288,231,Cream,26);
+            Icon(left,Shape.Medal,0,94,83);
+            Label(left,"Турнир",0,30,260,46,34,Ink);
+            Label(left,$"Раунд {Run.Round} из {Rounds}",0,-13,245,34,21,Pine);
+            for(int i=1;i<=Rounds;i++)
+            {
+                var step=Box(left,"Stage"+i,(i-2)*65,-67,48,48,i==Run.Round ? Honey : i<Run.Round ? Green : Toast,24);
+                Label(step,i.ToString(),0,1,44,38,21,Ink);
+            }
+            var detail=Box(controls,"Details",-346,-56,288,282,Cream,26);
+            var active=selectedCell>=0 ? Run.Player[selectedCell] : null;
+            var crop=active?.Crop ?? chosen?.Variety.Crop;
+            if (crop!=null)
+            {
+                Produce(detail,crop,0,101,64);
+                Label(detail,crop.Name,0,48,257,39,26,Ink);
+                Label(detail,Stats(crop),0,11,266,32,18,Pine);
+            }
+            else
+            {
+                Icon(detail,Shape.Sack,0,88,74);
+                Label(detail,Run.Packed==0 ? "Мешочек пуст" : "Выберите семена",0,26,260,52,24,Ink);
+            }
+            string hint=active!=null ? "Выберите другую грядку, чтобы переместить растение" :
+                chosen!=null ? "Нажмите на свободную грядку на нижнем поле" :
+                "Нажмите на растение, чтобы изменить расстановку";
+            if (active==null && chosen!=null && crop.Battle.Growth > Rounds-Run.Round)
+                hint="До конца турнира это растение не успеет вырасти";
+            Label(detail,hint,0,-43,253,66,18,Ink);
+            if (active!=null && Run.Shopping)
+                ActionButton(detail,"Sell",$"Продать за {Run.Rules.Price(crop)/2}",0,-102,225,45,Honey,()=>{
+                    Run.Sell(selectedCell); selectedCell=-1; Plan();
+                });
+            else
+                Label(detail,active?.Remaining>0 ? $"До созревания: {active.Remaining} р." : $"Засуха через {DroughtStart} с",0,-102,252,31,17,Pine);
+            ActionButton(controls,"Fight","Начать бой",-346,-251,288,65,Green,StartFight,Run.Player.Any(p=>p!=null));
+            ActionButton(controls,"Exit","На ферму",-346,-327,213,50,Cream,ConfirmLeave);
+            BagPanel();
+            if (Run.Shopping) ShopPanel();
+            else
+            {
+                var info=Box(controls,"Advice",346,-169,288,247,Cream,26);
+                Icon(info,Shape.Sun,0,80,54);
+                Label(info,"Засуха",0,28,246,38,25,Ink);
+                Label(info,"После 30 секунд обе стороны теряют здоровье. Урон растёт каждую секунду.",0,-48,242,104,19,Pine);
+            }
+        }
+
+        void BagPanel()
+        {
+            var bag=Box(controls,"Bag",346,200,288,340,Cream,25);
+            Icon(bag,Shape.Sack,-106,135,47);
+            Label(bag,$"Мешочек · {Run.Packed}",17,134,212,41,23,Ink);
+            if (Run.Bag.Count==0)
+            {
+                Label(bag,"Все семена высажены",0,4,236,64,22,Pine);
+                return;
+            }
+            for(int i=page*3;i<Math.Min(Run.Bag.Count,(page+1)*3);i++)
+            {
+                var seed=Run.Bag[i];
+                var row=Box(bag,"Slot"+i,0,61-i%3*74,258,65,seed==chosen ? Honey : Toast,14,Shape.Panel,true);
+                Listen(row,()=>{chosen=seed;selectedCell=-1;Plan();});
+                Produce(row,seed.Variety.Crop,-97,1,50);
+                Label(row,seed.Variety.Crop.Name+" × "+seed.Count,25,13,181,30,19,Ink,TextAnchor.MiddleLeft);
+                int n=Run.FromFarm(seed);
+                string source=n==0 ? "Из магазина" : n==seed.Count ? "С фермы" : $"Ферма {n} · Магазин {seed.Count-n}";
+                Label(row,seed.Variety.Mutations.Count==0 ? source : seed.Variety.MutationNames,25,-12,181,26,15,Pine,TextAnchor.MiddleLeft);
+            }
+            Pager(bag,Run.Bag.Count,3,-143,Plan);
+        }
+
+        void ShopPanel()
+        {
+            var shop=Box(controls,"Shop",346,-179,288,376,Cream,25);
+            Label(shop,"Магазин",0,155,250,39,25,Ink);
+            Label(shop,$"Удобрения: {Run.Funds}",0,120,246,30,19,Pine);
+            for (int i=0;i<Offers;i++)
+            {
+                int index=i;
+                var crop=Run.Shop[i];
+                int y=77-i*46;
+                if (crop==null)
+                {
+                    Label(shop,"Куплено",0,y,224,35,17,Hex(0x967547));
+                    continue;
+                }
+                Produce(shop,crop,-105,y,41);
+                Label(shop,crop.Name,-15,y,128,34,18,Ink,TextAnchor.MiddleLeft);
+                int price=Run.Rules.Price(crop);
+                ActionButton(shop,"Buy"+i,$"+  {price}",90,y,72,38,Honey,()=>{
+                    if (!Run.Buy(index)) return;
+                    chosen=Run.Bag.First(s=>s.Variety.Crop==crop && s.Variety.Mutations.Count==0);
+                    page=Run.Bag.ToList().IndexOf(chosen)/3;
+                    selectedCell=-1;
+                    Plan();
+                },Run.Funds>=price);
+            }
+            ActionButton(shop,"Reroll","Обновить за 1",0,-151,244,45,Toast,()=>{Run.Reroll();Plan();},Run.Funds>0);
+        }
+
+        void StartFight()
+        {
+            if (!Run.StartFight()) return;
+            started=Time.timeAsDouble;
+            selectedCell=-1;
+            RefreshBeds();
+            Remove(controls);
+            controls=Node(stage,"Fighting",0,0,1030,780);
+            var glow=Box(cover,"Sunlight",0,0,0,0,Color.clear,0,Shape.Flat);
+            glow.anchorMin=Vector2.zero;
+            glow.anchorMax=Vector2.one;
+            glow.SetAsFirstSibling();
+            sunlight=glow.GetComponent<GardenGraphic>();
+            foreach (var bed in beds)
+            {
+                if (bed.Content==null || bed.Content.Remaining>0) continue;
+                bed.Shot=Box(boards,"Shot",0,0,19,19,bed.Content.Crop.Icon==ProduceIcon.Carrot ?
+                    Hex(0xFF8626) : Hex(0x9FE64B),9,Shape.Flat);
+                Box(bed.Shot,"Core",0,0,11,11,Hex(0xFFFBA5),5,Shape.Flat);
+            }
+            var left=Box(controls,"Clock",-346,0,279,302,Cream,29);
+            Icon(left,Shape.Medal,0,137,88);
+            Label(left,$"Раунд {Run.Round} из {Rounds}",0,59,252,56,30,Ink);
+            timer=Label(left,"",0,-8,256,80,51,Pine);
+            Label(left,"Автоматический бой",0,-89,244,63,20,Ink);
+            var right=Box(controls,"Drought",346,0,279,302,Cream,29);
+            Icon(right,Shape.Sun,0,115,91);
+            Label(right,"Засуха",0,42,247,51,29,Ink);
+            drought=Label(right,"",0,-54,232,112,22,Pine);
+            UpdateCombat();
+        }
+
+        void UpdateCombat()
+        {
+            var fight=Run.Fight;
+            int ms=fight.ElapsedMs, seconds=ms/1000;
+            sunlight.color=new Color32(250,135,20,(byte)Mathf.Clamp((seconds-DroughtStart)*8,0,150));
+            timer.text=$"00:{seconds:00}";
+            banner.text=seconds<DroughtStart ? "Бой" : "Засуха";
+            drought.text=seconds<DroughtStart ? $"Начнётся через {DroughtStart-seconds} с" :
+                $"Обе стороны потеряют\n{fight.Drought+1} HP через секунду";
+            for(int side=0;side<2;side++)
+            {
+                int hp=side==0 ? fight.PlayerHp : fight.EnemyHp;
+                if (lastHp[side]!=hp)
+                {
+                    hits[side].text=$"-{lastHp[side]-hp}";
+                    hitAt[side]=ms;
+                    lastHp[side]=hp;
+                    bars[side].sizeDelta = new Vector2(170f*hp/MaxHealth,24);
+                    health[side].text=$"{hp} / {MaxHealth}";
+                }
+                float t=(ms-hitAt[side])/820f;
+                hits[side].gameObject.SetActive(t<1);
+                hits[side].rectTransform.anchoredPosition=new Vector2(0,(side==0?-1:1)*(277+t*48));
+            }
+            for(int i=0;i<beds.Length;i++)
+            {
+                var bed=beds[i];
+                if (bed.Content==null || bed.Content.Remaining>0) continue;
+                int interval=bed.Content.Crop.Battle.IntervalMs;
+                int delta=ms%interval;
+                bed.Progress.sizeDelta=new Vector2(52f*delta/interval,5);
+                float travel=1-(interval-delta)/Mathf.Min(490f,interval);
+                bed.Shot.gameObject.SetActive(travel>0);
+                if (travel>0)
+                {
+                    Vector2 from=boards.InverseTransformPoint(bed.Root.position);
+                    Vector2 to=new Vector2(from.x*.47f+56,i<Cells ? 353 : -353);
+                    bed.Shot.anchoredPosition=Vector2.Lerp(from,to,travel)+
+                        Vector2.right*(i<Cells ? 42 : -42)*Mathf.Sin(Mathf.PI*travel);
+                }
+                float punch=Mathf.Sin(Mathf.PI*Mathf.Clamp01(travel*2));
+                bed.Plant.localScale=Vector3.one*(1+punch*.18f);
+                bed.Plant.anchoredPosition=new Vector2(0,1+(i<Cells?1:-1)*10*punch);
+            }
+        }
+    }
+}

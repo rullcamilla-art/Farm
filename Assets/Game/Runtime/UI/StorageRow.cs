@@ -19,23 +19,24 @@ namespace Farm
             button.enabled = isSeed;
         }
 
-        public void ShowReward(Variety variety, bool isSeed, int amount)
+        public void ShowReward(Variety variety, bool isSeed, int amount, bool crossed)
         {
-            Display(variety, isSeed, isSeed ? "Семена" : variety.Crop.Name, amount);
+            string seedLabel = crossed ? $"Семена · {variety.Crop.Name}" : "Семена";
+            Display(variety, isSeed, isSeed ? seedLabel : variety.Crop.Name, amount);
             highlight.SetActive(false);
             button.enabled = false;
         }
 
         void Display(Variety variety, bool isSeed, string name, int amount)
         {
-            string detail = isSeed ? variety.MutationNames : "";
-            caption.fontSize = detail.Length == 0 ? 24 : 20;
+            string detail = isSeed ? variety.MutationNames : variety.IsGolden ? "Золотой плод" : "";
+            caption.fontSize = detail.Length == 0 ? 24 : isSeed && variety.Mutations.Count > 1 ? 15 : 20;
             caption.resizeTextMaxSize = caption.fontSize;
             caption.text = detail.Length == 0 ? name : $"{name}\n{detail}";
             count.text = $"× {amount}";
             seedIcon.SetActive(isSeed);
             fruitIcon.SetActive(!isSeed);
-            if (!isSeed) fruitIcon.GetComponent<Badge>().SetProduce(variety.Crop.Icon);
+            if (!isSeed) fruitIcon.GetComponent<Badge>().SetProduce(variety.Crop.Icon, variety.IsGolden);
         }
     }
 }

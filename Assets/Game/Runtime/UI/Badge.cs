@@ -6,14 +6,34 @@ namespace Farm
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Badge : MaskableGraphic
     {
-        public enum Kind { Seed, Crop, Hint }
+        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent }
         [SerializeField] Kind kind;
         ProduceIcon produce;
+        bool golden;
 
-        public void SetProduce(ProduceIcon value)
+        public static Badge CreateHarvestMarker(Transform parent, int plot)
         {
-            if (produce == value) return;
+            var marker = new GameObject($"Harvest{plot}", typeof(RectTransform), typeof(Badge)).GetComponent<Badge>();
+            marker.kind = Kind.Harvest;
+            marker.raycastTarget = false;
+            marker.transform.SetParent(parent, false);
+            marker.transform.SetAsFirstSibling();
+            marker.rectTransform.sizeDelta = new Vector2(44, 50);
+            return marker;
+        }
+
+        public void SetKind(Kind value)
+        {
+            if (kind == value) return;
+            kind = value;
+            SetVerticesDirty();
+        }
+
+        public void SetProduce(ProduceIcon value, bool gold = false)
+        {
+            if (produce == value && golden == gold) return;
             produce = value;
+            golden = gold;
             SetVerticesDirty();
         }
 
@@ -23,13 +43,80 @@ namespace Farm
             Rect rect = GetPixelAdjustedRect();
             Vector2 size = rect.size * .5f;
             Vector2 center = rect.center;
+            if (kind == Kind.Harvest || kind == Kind.Parent || kind == Kind.SelectedParent)
+            {
+                Vector2 bubble = center + Vector2.up * 3;
+                Pin(bubble + Vector2.down * 2, 22, new Color32(68,36,13,105));
+                Pin(bubble, 22, new Color32(126,65,21,255));
+                Pin(bubble, 20.5f, new Color32(255,255,225,255));
+                if (kind == Kind.SelectedParent)
+                {
+                    Pin(bubble, 18, new Color32(52,137,69,255));
+                    Oval(bubble + new Vector2(-6,-3), new(3.5f,8), 44, Color.white);
+                    Oval(bubble + new Vector2(4,1), new(3.5f,13), -38, Color.white);
+                    return;
+                }
+                if (kind == Kind.Parent)
+                {
+                    Pin(bubble, 18, new Color32(187,231,247,255));
+                    Brush(bubble, .82f);
+                    return;
+                }
+                Pin(bubble, 18, new Color32(255,197,27,255));
+                Oval(bubble + Vector2.up, new(17,16), 0, new Color32(255,222,56,255));
+
+                var orange = new Color32(234,84,6,255);
+                void Hand(float x, float y, float w, float h, float angle = 0)
+                {
+                    Vector2 offset = Quaternion.Euler(0,0,38) * new Vector2(x,y);
+                    Oval(bubble + offset, new(w,h), 38 + angle, orange);
+                }
+                Hand(1,-2,8.5f,8);
+                Hand(-5,5,2.4f,8);
+                Hand(0,6,2.3f,8);
+                Hand(5,5,2.2f,7);
+                Hand(9,3,1.9f,5,-10);
+                Hand(-8,-2,3,6,40);
+                Hand(1,-10,5.5f,2.8f);
+                return;
+            }
+            if (kind == Kind.Coin)
+            {
+                Coin(center, size.y);
+                return;
+            }
             bool dark = kind == Kind.Hint;
             Rounded(center + Vector2.down*4, size, new Color32(45,34,21,80));
             Rounded(center, size, dark ? new Color32(40,59,39,245) : new Color32(111,65,35,255));
             if (dark) return;
-            Rounded(center+Vector2.up, size-Vector2.one*2, new Color32(255,244,208,255));
+            Rounded(center+Vector2.up, size-Vector2.one*2, kind == Kind.Shop || kind == Kind.ActiveBrush
+                ? new Color32(255,202,79,255) : new Color32(255,244,208,255));
             Vector2 icon = center + Vector2.left * (size.x - size.y);
-            Oval(icon, new(21,21), 0, new Color32(240,219,168,255));
+            if (kind == Kind.Brush || kind == Kind.ActiveBrush)
+            {
+                Oval(icon, new(21,21), 0, new Color32(187,231,247,255));
+                Brush(icon, 1);
+                return;
+            }
+            if (kind == Kind.Wallet)
+            {
+                Coin(icon, 19);
+                return;
+            }
+            if (kind == Kind.Shop)
+            {
+                var wood = new Color32(113,56,28,255);
+                Rounded(icon+Vector2.down*4, new(14,10), wood);
+                Rounded(icon+Vector2.down*4, new(10,6), new Color32(255,231,157,255));
+                Rounded(icon+new Vector2(4,-6), new(4,4), wood);
+                Rounded(icon+Vector2.down*11, new(16,3), wood);
+                Rounded(icon+Vector2.up*9, new(16,5), new Color32(206,66,34,255));
+                for (int i = -2; i <= 2; i++)
+                    Oval(icon + new Vector2(i*7,7), new(4.5f,8), i*9,
+                        i%2 == 0 ? new Color32(206,66,34,255) : new Color32(255,250,217,255));
+                return;
+            }
+            Oval(icon, new(21,21), 0, golden ? new Color32(255,214,78,255) : new Color32(240,219,168,255));
             if (kind == Kind.Seed)
             {
                 Oval(icon + new Vector2(-4,-3),new(7,12),-38,new Color32(137,74,34,255));
@@ -39,9 +126,9 @@ namespace Farm
             }
             else if (produce == ProduceIcon.Cabbage)
             {
-                var outer = new Color32(52,119,51,255);
-                var inner = new Color32(126,185,52,255);
-                var light = new Color32(201,226,94,255);
+                var outer = golden ? new Color32(180,100,8,255) : new Color32(52,119,51,255);
+                var inner = golden ? new Color32(249,173,9,255) : new Color32(126,185,52,255);
+                var light = golden ? new Color32(255,244,149,255) : new Color32(201,226,94,255);
                 Oval(icon, new(14,15), 0, outer);
                 Oval(icon + new Vector2(0,3), new(13,12), 0, inner);
                 Oval(icon + new Vector2(-1,5), new(10,9), 18, light);
@@ -57,13 +144,48 @@ namespace Farm
                 Oval(icon + new Vector2(6,10),new(4,9),-8,new Color32(84,150,39,255));
                 Oval(icon + new Vector2(11,7),new(4,8),-61,new Color32(104,168,33,255));
                 int start = mesh.currentVertCount;
-                var orange = new Color32(244,111,20,255);
+                var orange = golden ? new Color32(221,140,0,255) : new Color32(244,111,20,255);
                 mesh.AddVert(icon+new Vector2(-13,-14),orange,Vector2.zero);
                 mesh.AddVert(icon+new Vector2(-5,8),orange,Vector2.zero);
                 mesh.AddVert(icon+new Vector2(9,-3),orange,Vector2.zero);
                 mesh.AddTriangle(start,start+1,start+2);
                 Oval(icon+new Vector2(2,2),new(9,8),-40,orange);
                 Oval(icon+new Vector2(-1,6),new(4,1.5f),24,new Color32(255,185,46,255));
+            }
+
+            void Brush(Vector2 p, float scale)
+            {
+                void Stroke(float x, float y, float w, float h, float angle, Color32 tint) =>
+                    Oval(p + new Vector2(x,y)*scale, new Vector2(w,h)*scale, angle, tint);
+
+                Stroke(5,5,4,15,-42,new Color32(111,51,24,255));
+                Stroke(6,7,2.4f,11,-42,new Color32(247,153,42,255));
+                Stroke(-8,-8,6,9,-42,new Color32(102,44,27,255));
+                Stroke(-10,-9,4,7,-46,new Color32(209,95,31,255));
+                Stroke(-13,-12,2.5f,6,-65,new Color32(255,185,39,255));
+                Stroke(-3,-3,6,5,-42,new Color32(61,74,89,255));
+                Stroke(-3,-3,5,3,-42,new Color32(239,247,245,255));
+            }
+
+            void Pin(Vector2 p, float radius, Color32 tint)
+            {
+                int start = mesh.currentVertCount;
+                mesh.AddVert(p + new Vector2(-.88f,-.38f)*radius, tint, Vector2.zero);
+                mesh.AddVert(p + new Vector2(-.05f,-.90f)*radius, tint, Vector2.zero);
+                mesh.AddVert(p + new Vector2(-.78f,-1.25f)*radius, tint, Vector2.zero);
+                mesh.AddTriangle(start,start+1,start+2);
+                Oval(p, Vector2.one*radius, 0, tint);
+            }
+
+            void Coin(Vector2 p, float radius)
+            {
+                Vector2 r = Vector2.one * radius;
+                Oval(p, r, 0, new Color32(164,86,10,255));
+                Oval(p+Vector2.up, r*.90f, 0, new Color32(255,219,60,255));
+                Oval(p, r*.70f, 0, new Color32(227,139,3,255));
+                Oval(p+Vector2.down, r*.60f, 0, new Color32(255,184,9,255));
+                Oval(p, r*new Vector2(.18f,.42f), -26, new Color32(255,235,106,255));
+                Oval(p + new Vector2(-.33f,.49f)*radius, r*new Vector2(.35f,.12f), 35, new Color32(255,255,190,255));
             }
 
             void Rounded(Vector2 p, Vector2 r, Color32 tint) =>

@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+using static Farm.TournamentRules;
+using Shape = Farm.GardenGraphic.Shape;
+
+namespace Farm
+{
+    public sealed partial class TournamentWindow : MonoBehaviour
+    {
+        static readonly Color32 Cream = Hex(0xFFF2CD), Honey = Hex(0xFFCA47), Ink = Hex(0x53341E),
+            Pine = Hex(0x244D38), Green = Hex(0x8ED14A), Toast = Hex(0xF2D899);
+        static Color32 Hex(int rgb) => new((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
+
+        FarmHud hud;
+        Field field;
+        IReadOnlyDictionary<string,CropType> crops;
+        Font font;
+        RectTransform entry, cover, stage, controls, modal;
+        int page, selectedCell = -1;
+        Storage.Slot chosen;
+        double started;
+        public Tournament Run { get; private set; }
+        public bool IsOpen => Run != null;
+
+        public void Bind(FarmHud owner, Field state, IReadOnlyDictionary<string,CropType> definitions, Font face)
+        {
+            hud = owner;
+            field = state;
+            crops = definitions;
+            font = face;
+            entry = ActionButton(transform, "Tournament", "Турнир", 335,46,200,56,Honey, Open);
+            entry.anchorMin = entry.anchorMax = new Vector2(.5f,0);
+            entry.SetAsFirstSibling();
+            entry.GetChild(0).GetComponent<RectTransform>().anchoredPosition = new Vector2(17,0);
+            Icon(entry, Shape.Medal,-66,0,45);
+        }
+
+        public bool Hit(Vector2 position) => entry.gameObject.activeSelf &&
+            RectTransformUtility.RectangleContainsScreenPoint(entry, position);
+        public void ShowEntry(bool visible) => entry.gameObject.SetActive(visible);
+
+        void Open()
+        {
+            if (IsOpen) return;
+            hud.SetCrossing(false);
+            if (field.Seeds == 0)
+            {
+                hud.BalanceStatus("Соберите урожай или купите семена");
+                return;
+            }
+            try
+            {
+                var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath,FileName), crops);
+                Run = new Tournament(field.SeedStorage, rules, n => UnityEngine.Random.Range(0,n));
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
+            {
+                Debug.LogWarning(ex.Message);
+                hud.BalanceStatus("Проверьте таблицу растений и поля турнира", true);
+                return;
+            }
+            page = 0;
+            selectedCell = -1;
+            chosen = null;
+            cover = Box(transform,"Battle",0,0,0,0,Color.white,0,Shape.Meadow,true);
+            cover.anchorMin = Vector2.zero;
+            cover.anchorMax = Vector2.one;
+            stage = Node(cover,"Stage",0,0,1030,780);
+            Fit();
+            PackScreen();
+        }
+
+        void Close()
+        {
+            if (!IsOpen || !Run.Finish()) return;
+            Run = null;
+            Remove(cover);
+            cover = stage = controls = modal = null;
+            hud.Refresh();
+        }
+
+        void Fit()
+        {
+            var size = ((RectTransform)transform).rect.size;
+            stage.localScale = Vector3.one * Mathf.Min(size.x/1030f,size.y/780f);
+        }
+
+        void Update()
+        {
+            if (!IsOpen) return;
+            Fit();
+            if (Run.Phase == BattlePhase.Fighting)
+            {
+                Run.AdvanceTo((int)Math.Min(60000,(Time.timeAsDouble-started)*1000));
+                UpdateCombat();
+                if (Run.Phase == BattlePhase.Result) Result();
+                return;
+            }
+            if (Keyboard.current?.escapeKey.wasPressedThisFrame != true) return;
+            if (modal && Run.Phase == BattlePhase.Planning) Dismiss();
+            else if (Run.Phase == BattlePhase.Packing) Close();
+            else if (Run.Phase == BattlePhase.Planning) ConfirmLeave();
+        }
+
+        void PackScreen()
+        {
+            Remove(controls);
+            var slots = field.SeedStorage.Slots;
+            const int perPage = 4;
+            float shift=(perPage-Math.Min(perPage,slots.Count))*47;
+            controls = Box(stage,"Packing",0,0,680,686-2*shift,Cream,32);
+            Icon(controls,Shape.Sack,-222,283-shift,66);
+            Label(controls,"Мешочек семян",-20,285-shift,340,50,33,Ink);
+            Box(controls,"Limit",231,284-shift,116,54,Pine,24,Shape.Flat);
+            Label(controls,$"{Run.Packed} / {SeedLimit}",231,284-shift,110,48,25,Cream);
+            Label(controls,"Берите до 5 семян. Расходуются только высаженные.",0,226-shift,634,34,21,Ink);
+            for (int i=page*perPage;i<Math.Min(slots.Count,(page+1)*perPage);i++)
+            {
+                var slot = slots[i];
+                var plant = slot.Variety;
+                int count = Run.Selected(slot);
+                var row = Box(controls,"Seed"+i,0,147-shift-i%perPage*94,616,86,count>0 ? Hex(0xD6E99A) : Toast,16,Shape.Flat);
+                Produce(row,plant.Crop,-262,0,68);
+                Label(row,plant.Crop.Name+"   × "+slot.Count,-97,22,244,28,21,Ink,TextAnchor.MiddleLeft);
+                Label(row,plant.Mutations.Count==0 ? "Обычные семена" : plant.MutationNames,-79,-2,280,22,16,Pine,TextAnchor.MiddleLeft);
+                Label(row,Stats(plant.Crop),-77,-24,284,20,16,Ink,TextAnchor.MiddleLeft);
+                ActionButton(row,"Minus","-",124,0,53,52,Cream,()=>{ Run.Pack(slot,false); PackScreen(); },count>0);
+                Label(row,count.ToString(),190,0,58,50,25,Ink);
+                ActionButton(row,"Plus","+",254,0,53,52,Honey,()=>{ Run.Pack(slot,true); PackScreen(); },
+                    count<slot.Count && Run.Packed<SeedLimit);
+            }
+            Pager(controls,slots.Count,perPage,-207,PackScreen);
+            if (slots.Count<=perPage)
+                Label(controls,"Для победы нужно выиграть три боя подряд",0,-202+shift,600,36,19,Pine);
+            ActionButton(controls,"Cancel","На ферму",-174,-277+shift,238,60,Toast,Close);
+            ActionButton(controls,"Enter","К расстановке",118,-277+shift,336,60,Green,NextRound,Run.Packed>0);
+        }
+
+        void Pager(Transform parent,int count,int size,float y,Action redraw)
+        {
+            int pages = (count+size-1)/size;
+            if (pages <= 1) return;
+            ActionButton(parent,"Prev","‹",-82,y,48,36,Cream,()=>{page--;redraw();},page>0);
+            Label(parent,$"{page+1} / {pages}",0,y,96,32,17,Ink);
+            ActionButton(parent,"Next","›",82,y,48,36,Cream,()=>{page++;redraw();},page+1<pages);
+        }
+
+        void NextRound()
+        {
+            if (!Run.NextRound()) return;
+            if (sunlight) Remove(sunlight.rectTransform);
+            Dismiss();
+            page = 0;
+            chosen = Run.Bag.FirstOrDefault();
+            selectedCell = -1;
+            BuildBoards();
+            Plan();
+        }
+
+        void Dismiss()
+        {
+            Remove(modal);
+            modal = null;
+        }
+
+        RectTransform Dialog(string title,string body)
+        {
+            Dismiss();
+            modal = Box(stage,"Modal",0,0,6000,4000,new Color32(19,38,25,165),0,Shape.Flat,true);
+            var panel = Box(modal,"Dialog",0,0,580,310,Cream,28);
+            Label(panel,title,0,82,536,57,34,Ink);
+            Label(panel,body,0,4,516,86,22,Pine);
+            return panel;
+        }
+
+        void ConfirmLeave()
+        {
+            var panel = Dialog("Покинуть турнир?","Высаженные семена потрачены.\nПокупки и удобрения исчезнут.");
+            ActionButton(panel,"Leave","На ферму",-130,-93,225,56,Toast,Close);
+            ActionButton(panel,"Stay","Остаться",130,-93,225,56,Green,Dismiss);
+        }
+
+        void Result()
+        {
+            bool won = Run.Fight.Won;
+            bool tie = Run.Fight.PlayerHp == 0 && Run.Fight.EnemyHp == 0;
+            string title = Run.CanAdvance ? "Раунд выигран!" : won ? "Победа в турнире!" : "Поражение";
+            string body = Run.CanAdvance ? $"Получено удобрений: {Income(Run.Round)}.\nРастения выросли на один раунд."
+                : won ? "Вы выиграли все три раунда." : tie ? "Обе стороны потеряли всё здоровье.\nТурнир завершён." :
+                    $"Соперник победил в раунде {Run.Round}.";
+            var panel = Dialog(title,body);
+            Icon(panel,won ? Shape.Medal : Shape.Sun,0,157,86);
+            if (Run.CanAdvance)
+                ActionButton(panel,"Continue","К покупкам",0,-93,318,60,Green,NextRound);
+            else ActionButton(panel,"Return","На ферму",0,-93,318,60,Honey,Close);
+        }
+
+        static string Stats(CropType crop)
+        {
+            var s = crop.Battle;
+            return $"Урон {s.Damage} / {s.IntervalMs/1000f:0.###} с   ·   "+(s.Growth==0 ? "Сразу" : $"Рост {s.Growth} р.");
+        }
+
+        static void Remove(RectTransform rect)
+        {
+            if (!rect) return;
+            rect.gameObject.SetActive(false);
+            Destroy(rect.gameObject);
+        }
+
+        static RectTransform Node(Transform parent,string name,float x,float y,float width,float height)
+        {
+            var rect = (RectTransform)new GameObject(name,typeof(RectTransform)).transform;
+            rect.SetParent(parent,false);
+            rect.anchoredPosition = new Vector2(x,y);
+            rect.sizeDelta = new Vector2(width,height);
+            return rect;
+        }
+
+        static RectTransform Box(Transform parent,string name,float x,float y,float w,float h,Color32 tint,
+            float radius=18,Shape shape=Shape.Panel,bool hit=false)
+        {
+            var rect = Node(parent,name,x,y,w,h);
+            var art = rect.gameObject.AddComponent<GardenGraphic>();
+            art.shape=shape;
+            art.color=tint;
+            art.radius=radius;
+            art.raycastTarget=hit;
+            return rect;
+        }
+
+        static RectTransform Icon(Transform parent,Shape shape,float x,float y,float size) =>
+            Box(parent,shape.ToString(),x,y,size,size,Color.white,0,shape);
+
+        static RectTransform Produce(Transform parent,CropType crop,float x,float y,float size) =>
+            Icon(parent,crop.Icon==ProduceIcon.Cabbage ? Shape.Cabbage : Shape.Carrot,x,y,size);
+
+        Text Label(Transform parent,string value,float x,float y,float w,float h,int size,Color32 tint,
+            TextAnchor align=TextAnchor.MiddleCenter)
+        {
+            var node = Node(parent,"Label",x,y,w,h);
+            node.gameObject.AddComponent<CanvasRenderer>();
+            var label = node.gameObject.AddComponent<Text>();
+            label.raycastTarget=false;
+            label.font=font;
+            label.fontStyle=FontStyle.Bold;
+            label.resizeTextForBestFit=true;
+            label.resizeTextMinSize=11;
+            label.resizeTextMaxSize=label.fontSize=size;
+            label.alignment=align;
+            label.color=tint;
+            label.text=value;
+            return label;
+        }
+
+        static void Listen(RectTransform rect,Action onClick)
+        {
+            var button = rect.gameObject.AddComponent<Button>();
+            button.navigation = new Navigation {mode=Navigation.Mode.None};
+            button.targetGraphic = rect.GetComponent<GardenGraphic>();
+            button.onClick.AddListener(()=>onClick());
+        }
+
+        RectTransform ActionButton(Transform parent,string name,string text,float x,float y,float w,float h,
+            Color32 tint,Action action,bool enabled=true)
+        {
+            var rect=Box(parent,name,x,y,w,h,enabled ? tint : Hex(0xD6C6A7),Mathf.Min(28,h/2),Shape.Panel,true);
+            Listen(rect,action);
+            rect.GetComponent<Button>().interactable=enabled;
+            Label(rect,text,0,1,w-14,h-8,h>55 ? 23 : 19,Ink);
+            return rect;
+        }
+    }
+}

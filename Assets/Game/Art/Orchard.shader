@@ -1,5 +1,10 @@
 Shader "Farm/Sunlight"
 {
+    Properties
+    {
+        [PerRendererData] _Gold ("Gold", Float) = 0
+        [PerRendererData] _Dim ("Dim", Float) = 0
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" }
@@ -13,6 +18,7 @@ Shader "Farm/Sunlight"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            half _Gold, _Dim;
             struct Varyings
             {
                 float4 clip : SV_POSITION;
@@ -26,7 +32,9 @@ Shader "Farm/Sunlight"
                 v.world = TransformObjectToWorld(position);
                 v.clip = TransformWorldToHClip(v.world);
                 v.normal = TransformObjectToWorldNormal(normal);
-                v.color = color.rgb;
+                half brightness = max(color.r, max(color.g, color.b));
+                half3 gold = lerp(half3(.66,.22,.012), half3(1,.84,.13), brightness);
+                v.color = lerp(color.rgb, gold, _Gold) * (1 - .63 * _Dim);
                 return v;
             }
             half4 Frag(Varyings v) : SV_Target

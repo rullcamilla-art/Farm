@@ -7,7 +7,51 @@ namespace Farm
         [SerializeField] Transform root;
         [SerializeField] Transform leaves;
         [SerializeField, Min(0)] float leafLift = .78f;
+        MaterialPropertyBlock properties;
+        MeshRenderer[] parts;
+        Mesh frame;
+        bool golden, dimmed;
         public float PickHeight => (leaves.localPosition.y + leaves.localScale.y) * .79f;
+
+        public void ShowMutations(Variety plant)
+        {
+            if (plant.Mutations.Count == 0) return;
+            if (!frame)
+            {
+                // Only the plant meshes receive the gold and brush effects.
+                parts = GetComponentsInChildren<MeshRenderer>();
+                frame = MutationFrame.Create(transform, parts[0].sharedMaterial);
+                if (plant.IsGolden) ShowGold();
+            }
+            MutationFrame.Rebuild(frame, plant);
+        }
+
+        void OnDestroy()
+        {
+            if (frame) Destroy(frame);
+        }
+
+        public void ShowGold()
+        {
+            golden = true;
+            RefreshTint();
+        }
+
+        public void SetDimmed(bool value)
+        {
+            if (dimmed == value) return;
+            dimmed = value;
+            RefreshTint();
+        }
+
+        void RefreshTint()
+        {
+            properties ??= new MaterialPropertyBlock();
+            parts ??= GetComponentsInChildren<MeshRenderer>();
+            properties.SetFloat("_Gold", golden ? 1f : 0f);
+            properties.SetFloat("_Dim", dimmed ? 1f : 0f);
+            foreach (var part in parts) part.SetPropertyBlock(golden || dimmed ? properties : null);
+        }
 
         public void Show(float progress, float time)
         {

@@ -54,16 +54,21 @@ namespace Farm
         {
             harvest = result;
             storage = null;
-            title.text = "Урожай собран";
+            title.text = result.IsCross ? "Скрещивание" : "Урожай собран";
             confirmLabel.text = "Хорошо";
             gameObject.SetActive(true);
             Select(0);
         }
 
+        public void RefreshBalance()
+        {
+            if (gameObject.activeSelf && storage != null) Select(selected);
+        }
+
         void Select(int index)
         {
             selected = index;
-            int total = harvest != null ? 1 + harvest.Seeds.Count : storage.Slots.Count;
+            int total = harvest != null ? harvest.Fruits.Count + harvest.Seeds.Count : storage.Slots.Count;
             int first = index / rows.Length * rows.Length;
             int count = Math.Min(rows.Length, total - first);
             bool showDetails = harvest == null && isSeed && count > 0;
@@ -77,12 +82,11 @@ namespace Farm
                 int item = first + i;
                 if (harvest == null)
                     rows[i].Show(storage.Slots[item], isSeed, item == index);
-                else if (item == 0)
-                    rows[i].ShowReward(harvest.Plant, false, harvest.Plant.FruitYield);
                 else
                 {
-                    var seed = harvest.Seeds[item - 1];
-                    rows[i].ShowReward(seed.Variety, true, seed.Count);
+                    int seed = item - harvest.Fruits.Count;
+                    var reward = seed < 0 ? harvest.Fruits[item] : harvest.Seeds[seed];
+                    rows[i].ShowReward(reward.Variety, seed >= 0, reward.Count, harvest.IsCross);
                 }
             }
 
