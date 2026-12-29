@@ -1364,6 +1364,21 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Game.Runtime::Farm.FarmController
   fieldCamera: {fileID: 1350356470}
+  cropCatalog:
+  - {fileID: 11400000, guid: 60cee55804c49e0418147bbf99a4e04b, type: 2}
+  - {fileID: 11400000, guid: ee3398f843d3f83459f27c9f68aacb1f, type: 2}
+  - {fileID: 11400000, guid: 8254bb7eab4145ffb549a975d985b267, type: 2}
+  - {fileID: 11400000, guid: 360bae14a78a4ade941f3bc1c4e49814, type: 2}
+  - {fileID: 11400000, guid: ad50f78a5ab849ea8deec3f000dc9010, type: 2}
+  - {fileID: 11400000, guid: aad3bdecd46245d6a39177bcf764c432, type: 2}
+  - {fileID: 11400000, guid: 34fe67cc76794f54b538edc79251b78e, type: 2}
+  - {fileID: 11400000, guid: 0954ed0201d04e9b97a7335a1664d977, type: 2}
+  - {fileID: 11400000, guid: 56f6166be4f84d379af39df535b95844, type: 2}
+  - {fileID: 11400000, guid: 0e59298e6cb645bab107a351cfd3ff00, type: 2}
+  - {fileID: 11400000, guid: a6ddb8f6f1cf4d85a52525831d6c1f10, type: 2}
+  - {fileID: 11400000, guid: 53184aa736ef4f27a8edd953128d6da6, type: 2}
+  - {fileID: 11400000, guid: 8db1c060cbd4458e8c0dd6c9ee9bd77b, type: 2}
+  - {fileID: 11400000, guid: 6a2e28d0248f4d28929531f3a9d35e60, type: 2}
   startingPlants:
   - crop: {fileID: 11400000, guid: 60cee55804c49e0418147bbf99a4e04b, type: 2}
     plot: 9

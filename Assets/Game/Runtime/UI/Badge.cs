@@ -9,6 +9,7 @@ namespace Farm
         public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent }
         [SerializeField] Kind kind;
         ProduceIcon produce;
+        [SerializeField] RawImage portrait;
         bool golden;
 
         public static Badge CreateHarvestMarker(Transform parent, int plot)
@@ -26,12 +27,27 @@ namespace Farm
         {
             if (kind == value) return;
             kind = value;
+            if (portrait) portrait.enabled = false;
             SetVerticesDirty();
         }
 
-        public void SetProduce(ProduceIcon value, bool gold = false)
+        public void SetProduce(CropType crop, bool gold = false) => SetProduce(crop.Icon, gold, crop.Art);
+
+        public void SetProduce(ProduceIcon value, bool gold = false, CropArt art = null)
         {
-            if (produce == value && golden == gold) return;
+            if (art != null)
+            {
+                if (!portrait)
+                {
+                    portrait = new GameObject("Produce", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+                    portrait.rectTransform.SetParent(transform, false);
+                    portrait.rectTransform.sizeDelta = new Vector2(42, 42);
+                    portrait.raycastTarget = false;
+                }
+                portrait.texture = art.poses;
+                portrait.uvRect = CropArt.Frame(gold ? CropArt.Gold : 0);
+            }
+            if (portrait) portrait.enabled = art != null;
             produce = value;
             golden = gold;
             SetVerticesDirty();
@@ -124,6 +140,7 @@ namespace Farm
                 Oval(icon + new Vector2(6,9),new(10,4),28,new Color32(82,142,38,255));
                 Oval(icon + new Vector2(-5,9),new(7,3),-32,new Color32(119,168,34,255));
             }
+            else if (portrait && portrait.enabled) return;
             else if (produce == ProduceIcon.Cabbage)
             {
                 var outer = golden ? new Color32(180,100,8,255) : new Color32(52,119,51,255);

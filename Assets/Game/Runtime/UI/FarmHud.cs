@@ -67,7 +67,7 @@ namespace Farm
             if (WindowOpen) return;
             if (state.Brushes == 0)
             {
-                shop.Show(true);
+                shop.OpenBrush();
                 return;
             }
             noticeUntil = 0;

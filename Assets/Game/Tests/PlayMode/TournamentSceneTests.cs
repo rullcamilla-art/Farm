@@ -5,6 +5,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
 
 namespace Farm.Tests
 {
@@ -33,6 +34,49 @@ namespace Farm.Tests
         }
 
         [UnityTest]
+        public IEnumerator LongSeedListsKeepScrollPositionDuringPackingAndPlanting()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var field = Object.FindAnyObjectByType<FarmController>().State;
+            var window = Object.FindAnyObjectByType<TournamentWindow>();
+            for (int i=0;i<8;i++) field.SeedStorage.Add(new Variety(field.Crops[i]),2);
+            var previous=InputSystem.settings.backgroundBehavior;
+            mouse=InputSystem.AddDevice<Mouse>();
+            try
+            {
+                InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
+                yield return Click("FarmHUD/Tournament");
+                ScrollRect List(string panel) => GameObject.Find(panel+"Scroll").GetComponent<ScrollRect>();
+                const string content="Scroll/Viewport/Content/";
+                Assert.Greater(List(Pack).content.rect.height,List(Pack).viewport.rect.height);
+                yield return Click(Pack+content+"Seed0/Plus");
+                List(Pack).verticalNormalizedPosition=0;
+                yield return null;
+                for(int i=4;i<8;i++)
+                {
+                    yield return Click(Pack+content+"Seed"+i+"/Plus");
+                    Assert.AreEqual(0,List(Pack).verticalNormalizedPosition,.01f);
+                }
+                Assert.AreEqual(5,window.Run.Packed);
+                yield return Click(Pack+"Enter");
+                const string bag=Plan+"Bag/";
+                List(bag).verticalNormalizedPosition=0;
+                yield return null;
+                yield return Click(bag+content+"Slot4");
+                Assert.AreEqual(0,List(bag).verticalNormalizedPosition,.01f);
+                yield return Click(Bed+0);
+                Assert.AreSame(field.Crops[7],window.Run.Player[0].Crop);
+                Assert.AreEqual(1,List(bag).verticalNormalizedPosition,.01f);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.settings.backgroundBehavior=previous;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator MousePlaysTournamentAndReturnsToSameFarm()
         {
             yield return SceneManager.LoadSceneAsync("Farm");
@@ -41,6 +85,7 @@ namespace Farm.Tests
             var field = controller.State;
             var window = Object.FindAnyObjectByType<TournamentWindow>();
             var previous=InputSystem.settings.backgroundBehavior;
+            var randomState=Random.state;
             mouse=InputSystem.AddDevice<Mouse>();
             try
             {
@@ -53,13 +98,17 @@ namespace Farm.Tests
                 for(int i=0;i<4;i++) yield return Click(Pack+"Seed0/Plus");
                 yield return Click(Pack+"Seed1/Plus");
                 Assert.AreEqual(5,window.Run.Packed);
+                // This scenario needs a first-round win to exercise the shop.
+                Random.InitState(42);
                 yield return Click(Pack+"Enter");
                 for(int i=0;i<5;i++) yield return Click(Bed+i);
                 Assert.AreEqual(2,field.Seeds);
                 Assert.AreEqual(0,field.Harvest);
                 yield return Click(Bed+4);
                 yield return Click(Bed+9);
-                Assert.AreEqual(2,window.Run.Player[9].Remaining);
+                int growth = field.PlantedAt(6).Crop.Battle.Growth;
+                Assert.AreSame(field.PlantedAt(6).Crop, window.Run.Player[9].Crop);
+                Assert.AreEqual(growth, window.Run.Player[9].Remaining);
                 yield return Click(Plan+"Fight");
                 Assert.AreEqual(BattlePhase.Fighting,window.Run.Phase);
                 Time.timeScale=30;
@@ -69,7 +118,7 @@ namespace Farm.Tests
                 Assert.IsTrue(window.Run.CanAdvance);
                 yield return Click(Dialog+"Continue");
                 Assert.AreEqual(10,window.Run.Funds);
-                Assert.AreEqual(1,window.Run.Player[9].Remaining);
+                Assert.AreEqual(Mathf.Max(0, growth - 1), window.Run.Player[9].Remaining);
                 yield return Click(Plan+"Shop/Reroll");
                 Assert.AreEqual(9,window.Run.Funds);
                 yield return Click(Plan+"Shop/Buy0");
@@ -102,6 +151,7 @@ namespace Farm.Tests
             finally
             {
                 Time.timeScale=1;
+                Random.state=randomState;
                 InputSystem.RemoveDevice(mouse);
                 InputSystem.settings.backgroundBehavior=previous;
             }

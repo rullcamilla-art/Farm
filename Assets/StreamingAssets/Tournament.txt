@@ -2,6 +2,18 @@
 # Цена семени в удобрениях. ID берутся из таблицы растений.
 price carrot 2
 price cabbage 3
+price radish 2
+price tomato 2
+price cucumber 2
+price pumpkin 2
+price corn 2
+price pea 2
+price strawberry 2
+price raspberry 2
+price watermelon 2
+price grape 2
+price hot_pepper 2
+price sweet_pepper 2
 
 # round НОМЕР и четыре строки сверху вниз. Точка = пустая клетка.
 # ID:возраст в полных раундах, без возраста = 0. Например, cabbage:2 уже выросла.

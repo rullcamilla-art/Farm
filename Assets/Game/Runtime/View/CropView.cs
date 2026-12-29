@@ -7,11 +7,14 @@ namespace Farm
         [SerializeField] Transform root;
         [SerializeField] Transform leaves;
         [SerializeField, Min(0)] float leafLift = .78f;
+        [SerializeField] AnimationClip growth, idle;
+        [SerializeField] float matureHeight;
         MaterialPropertyBlock properties;
         MeshRenderer[] parts;
         Mesh frame;
         bool golden, dimmed;
-        public float PickHeight => (leaves.localPosition.y + leaves.localScale.y) * .79f;
+        public float PickHeight => growth ? matureHeight * root.localScale.y :
+            (leaves.localPosition.y + leaves.localScale.y) * .79f;
 
         public void ShowMutations(Variety plant)
         {
@@ -55,6 +58,12 @@ namespace Farm
 
         public void Show(float progress, float time)
         {
+            if (growth)
+            {
+                growth.SampleAnimation(gameObject, progress * growth.length);
+                idle.SampleAnimation(gameObject, Mathf.Repeat(time, idle.length));
+                return;
+            }
             float size = Mathf.SmoothStep(0, 1, (progress - .35f) / .65f);
             root.localScale = Vector3.one * size;
             leaves.localPosition = Vector3.up * (.03f + leafLift * size);

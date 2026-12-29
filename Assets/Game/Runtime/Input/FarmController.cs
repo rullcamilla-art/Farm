@@ -16,6 +16,7 @@ namespace Farm
             public Crop Crop => crop;
             public int Plot => plot;
         }
+        [SerializeField] Crop[] cropCatalog;
         [SerializeField] StartingPlant[] startingPlants;
         [SerializeField] FarmHud hud;
         [SerializeField] Transform[] beds;
@@ -34,20 +35,22 @@ namespace Farm
         {
             State = new Field(beds.Length, limit => Random.Range(0, limit));
             plants = new CropView[beds.Length];
-            var definitions = new Dictionary<Crop, CropType>();
+            foreach (var crop in cropCatalog)
+            {
+                if (!crop || !crop.Model)
+                    throw new System.InvalidOperationException($"Missing crop or model in catalog: {crop}.");
+                var type = crop.CreateType();
+                if (!crops.TryAdd(crop.Id, type))
+                    throw new System.InvalidOperationException($"Duplicate crop ID: {crop.Id}.");
+                models.Add(type, crop.Model);
+                State.RegisterCrop(type);
+            }
             foreach (var entry in startingPlants)
             {
-                if (!entry.Crop || !entry.Crop.Model)
-                    throw new System.InvalidOperationException($"Missing crop or model on plot {entry.Plot}.");
-                if (!definitions.TryGetValue(entry.Crop, out var type))
-                {
-                    type = entry.Crop.CreateType();
-                    definitions.Add(entry.Crop, type);
-                    crops.Add(entry.Crop.Id, type);
-                }
-                models[type] = entry.Crop.Model;
+                if (!entry.Crop || !crops.TryGetValue(entry.Crop.Id, out var type))
+                    throw new System.InvalidOperationException($"Unknown crop on plot {entry.Plot}.");
                 State.PlaceRipe(entry.Plot, new Variety(type));
-                plants[entry.Plot] = Instantiate(entry.Crop.Model, beds[entry.Plot]);
+                plants[entry.Plot] = Instantiate(models[type], beds[entry.Plot]);
             }
             hud.Bind(State, Plant);
             hud.BindTournament(crops);

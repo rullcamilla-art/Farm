@@ -1,7 +1,7 @@
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace Farm.Tests
@@ -20,8 +20,13 @@ namespace Farm.Tests
             farm = new Storage();
             farm.Add(new Variety(carrot), 5);
             farm.Add(new Variety(cabbage, "gold_rush"), 2);
-            rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName),
-                new Dictionary<string, CropType> { ["carrot"] = carrot, ["cabbage"] = cabbage });
+            var crops = AssetDatabase.FindAssets("t:Crop", new[] { "Assets/Game" })
+                .Select(guid => AssetDatabase.LoadAssetAtPath<Crop>(AssetDatabase.GUIDToAssetPath(guid)))
+                .ToDictionary(crop => crop.Id, crop => crop.CreateType());
+            BalanceTables.Read(BalanceTables.DirectoryFor(Application.dataPath, true), crops).ApplyDefinitions();
+            crops["carrot"] = carrot;
+            crops["cabbage"] = cabbage;
+            rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName), crops);
             run = new Tournament(farm, rules, _ => 0);
         }
 

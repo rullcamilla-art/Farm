@@ -17,10 +17,11 @@ namespace Farm
         public AttackStats Battle { get; private set; }
         public MutationPool MutationPool { get; private set; }
         public ProduceIcon Icon { get; }
+        public CropArt Art { get; }
 
         public CropType(string name, double growthSeconds, int seedYield, int cropYield, int mutationChance,
             ProduceIcon icon = default, MutationPool mutationPool = null, int seedPrice = 1, int fruitPrice = 1,
-            AttackStats battle = null)
+            AttackStats battle = null, CropArt art = null)
         {
             if (!(growthSeconds > 0) || double.IsInfinity(growthSeconds))
                 throw new ArgumentOutOfRangeException(nameof(growthSeconds));
@@ -40,6 +41,7 @@ namespace Farm
             MutationChance = mutationChance;
             MutationPool = mutationPool;
             Icon = icon;
+            Art = art;
         }
 
         // Keep the identity used by storage slots, planted varieties and models.

@@ -57,13 +57,18 @@ namespace Farm
             this.roll = roll ?? new Random().Next;
         }
 
+        internal void RegisterCrop(CropType crop)
+        {
+            if (!crops.Contains(crop)) crops.Add(crop);
+        }
+
         public void PlaceRipe(int plot, Variety initial)
         {
             if (plot < 0 || plot >= Count) throw new ArgumentOutOfRangeException(nameof(plot));
             if (initial == null) throw new ArgumentNullException(nameof(initial));
             if (!IsEmpty(plot)) throw new InvalidOperationException($"Plot {plot} is already occupied.");
             plots[plot] = (initial, double.NegativeInfinity);
-            if (!crops.Contains(initial.Crop)) crops.Add(initial.Crop);
+            RegisterCrop(initial.Crop);
         }
 
         internal void KeepRipePlants(double now)

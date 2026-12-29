@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8384af30b41e919438e0a762c00e4997, type: 3}
+  m_Name: Pea
+  m_EditorClassIdentifier: Game.Runtime::Farm.Crop
+  id: pea
+  displayName: "\u0413\u043E\u0440\u043E\u0445"
+  growthSeconds: 5
+  seedYield: 2
+  cropYield: 1
+  mutationChance: 25
+  seedPrice: 50
+  fruitPrice: 10
+  mutations: {fileID: 11400000, guid: df458b4790044d32af21ac3528a4951a, type: 2}
+  model: {fileID: 9017192213899342739, guid: f0d16ca541b78944aa82e93f1946c1e2, type: 3}
+  icon: 7
+  art:
+    poses: {fileID: 2800000, guid: 73d5fbfde8309ea4a8e309c7db895e67, type: 3}
+    arc: 18
+    turns: 0
+    waves: 3

@@ -12,6 +12,7 @@ namespace Farm
         sealed class Bed
         {
             public RectTransform Root, Plant, Progress, Shot;
+            public RawImage Pose;
             public Text Growth;
             public Fighter Content;
         }
@@ -87,6 +88,7 @@ namespace Farm
                 if (fighter==null) continue;
                 int growth=fighter.Remaining;
                 bed.Plant=Produce(bed.Root,fighter.Crop,0,growth>0 ? 6 : 1,growth>0 ? 39 : 59);
+                bed.Pose = bed.Plant.GetComponent<RawImage>();
                 if (growth>0)
                 {
                     bed.Progress=Box(bed.Root,"Age",0,-18,57,20,Pine,9,Shape.Flat);
@@ -116,7 +118,6 @@ namespace Farm
             else if (chosen!=null && Run.Plant(chosen,index))
             {
                 if (chosen.Count==0) chosen=Run.Bag.FirstOrDefault();
-                page=chosen==null ? 0 : Run.Bag.ToList().IndexOf(chosen)/3;
             }
             else return;
             Plan();
@@ -185,10 +186,11 @@ namespace Farm
                 Label(bag,"Все семена высажены",0,4,236,64,22,Pine);
                 return;
             }
-            for(int i=page*3;i<Math.Min(Run.Bag.Count,(page+1)*3);i++)
+            var (items,top)=SeedList(bag,Run.Bag.Count,3,258,74,61);
+            for(int i=0;i<Run.Bag.Count;i++)
             {
                 var seed=Run.Bag[i];
-                var row=Box(bag,"Slot"+i,0,61-i%3*74,258,65,seed==chosen ? Honey : Toast,14,Shape.Panel,true);
+                var row=Box(items,"Slot"+i,0,top-i*74,258,65,seed==chosen ? Honey : Toast,14,Shape.Panel,true);
                 Listen(row,()=>{chosen=seed;selectedCell=-1;Plan();});
                 Produce(row,seed.Variety.Crop,-97,1,50);
                 Label(row,seed.Variety.Crop.Name+" × "+seed.Count,25,13,181,30,19,Ink,TextAnchor.MiddleLeft);
@@ -196,7 +198,6 @@ namespace Farm
                 string source=n==0 ? "Из магазина" : n==seed.Count ? "С фермы" : $"Ферма {n} · Магазин {seed.Count-n}";
                 Label(row,seed.Variety.Mutations.Count==0 ? source : seed.Variety.MutationNames,25,-12,181,26,15,Pine,TextAnchor.MiddleLeft);
             }
-            Pager(bag,Run.Bag.Count,3,-143,Plan);
         }
 
         void ShopPanel()
@@ -220,7 +221,6 @@ namespace Farm
                 ActionButton(shop,"Buy"+i,$"+  {price}",90,y,72,38,Honey,()=>{
                     if (!Run.Buy(index)) return;
                     chosen=Run.Bag.First(s=>s.Variety.Crop==crop && s.Variety.Mutations.Count==0);
-                    page=Run.Bag.ToList().IndexOf(chosen)/3;
                     selectedCell=-1;
                     Plan();
                 },Run.Funds>=price);
@@ -244,6 +244,12 @@ namespace Farm
             foreach (var bed in beds)
             {
                 if (bed.Content==null || bed.Content.Remaining>0) continue;
+                if (bed.Pose)
+                {
+                    bed.Shot = Produce(boards, bed.Content.Crop, 0, 0, 26);
+                    bed.Shot.GetComponent<RawImage>().uvRect = CropArt.Frame(CropArt.Projectile);
+                    continue;
+                }
                 bed.Shot=Box(boards,"Shot",0,0,19,19,bed.Content.Crop.Icon==ProduceIcon.Carrot ?
                     Hex(0xFF8626) : Hex(0x9FE64B),9,Shape.Flat);
                 Box(bed.Shot,"Core",0,0,11,11,Hex(0xFFFBA5),5,Shape.Flat);
@@ -292,14 +298,29 @@ namespace Farm
                 int delta=ms%interval;
                 bed.Progress.sizeDelta=new Vector2(52f*delta/interval,5);
                 float travel=1-(interval-delta)/Mathf.Min(490f,interval);
+                var art = bed.Content.Crop.Art;
+                float direction = i < Cells ? 1 : -1;
+                if (bed.Pose)
+                {
+                    // Wind up before launch, then recover while the projectile is in flight.
+                    float attack = 1 - (interval - delta) / Mathf.Min(840f, interval);
+                    int frame = Mathf.RoundToInt(Mathf.Clamp01(attack) * CropArt.LastAttack);
+                    bed.Pose.uvRect = CropArt.Frame(frame);
+                    float windup = Mathf.Sin(Mathf.PI * Mathf.Clamp01(attack * 2.4f));
+                    float release = Mathf.Sin(Mathf.PI * Mathf.Clamp01(travel * 2.5f));
+                    bed.Plant.anchoredPosition = new Vector2(0, 1 + direction * (8 * release - 4 * windup));
+                }
                 bed.Shot.gameObject.SetActive(travel>0);
                 if (travel>0)
                 {
                     Vector2 from=boards.InverseTransformPoint(bed.Root.position);
                     Vector2 to=new Vector2(from.x*.47f+56,i<Cells ? 353 : -353);
-                    bed.Shot.anchoredPosition=Vector2.Lerp(from,to,travel)+
-                        Vector2.right*(i<Cells ? 42 : -42)*Mathf.Sin(Mathf.PI*travel);
+                    float arc = (art?.arc ?? 42) * Mathf.Sin(Mathf.PI * travel * (art?.waves ?? 1));
+                    bed.Shot.anchoredPosition = Vector2.Lerp(from,to,travel) + Vector2.right * direction * arc;
+                    if (art != null)
+                        bed.Shot.localRotation = Quaternion.Euler(0, 0, (i < Cells ? 0 : 180) + 360 * art.turns * travel);
                 }
+                if (bed.Pose) continue;
                 float punch=Mathf.Sin(Mathf.PI*Mathf.Clamp01(travel*2));
                 bed.Plant.localScale=Vector3.one*(1+punch*.18f);
                 bed.Plant.anchoredPosition=new Vector2(0,1+(i<Cells?1:-1)*10*punch);
