@@ -7,84 +7,32 @@ namespace Farm
 {
     public sealed class Fighter
     {
-        public CropType Crop { get; }
+        public Variety Variety { get; }
+        public CropType Crop => Variety.Crop;
         public int Age { get; }
         public int Remaining => Math.Max(0, Crop.Battle.Growth - Age);
-        public Fighter(CropType crop, int age = 0) { Crop = crop; Age = age; }
-    }
-
-    // Events at the same millisecond resolve together, including drought and lethal hits.
-    public sealed class Duel
-    {
-        readonly IReadOnlyList<Fighter> player, enemy;
-        public int ElapsedMs { get; private set; }
-        public int PlayerHp { get; private set; } = MaxHealth;
-        public int EnemyHp { get; private set; } = MaxHealth;
-        public bool Ended => PlayerHp == 0 || EnemyHp == 0;
-        public bool Won => Ended && PlayerHp > 0;
-        public int Drought => Math.Max(0, ElapsedMs / 1000 - DroughtStart);
-
-        public Duel(IReadOnlyList<Fighter> player, IReadOnlyList<Fighter> enemy)
-        {
-            this.player = player;
-            this.enemy = enemy;
-        }
-
-        public void AdvanceTo(int targetMs)
-        {
-            while (!Ended && ElapsedMs < targetMs)
-            {
-                int next = Math.Min(targetMs, (ElapsedMs / 1000 + 1) * 1000);
-                FindNext(player, ref next);
-                FindNext(enemy, ref next);
-                ElapsedMs = next;
-                int heat = next % 1000 == 0 ? Drought : 0;
-                PlayerHp = Math.Max(0, PlayerHp - heat - Damage(enemy));
-                EnemyHp = Math.Max(0, EnemyHp - heat - Damage(player));
-            }
-        }
-
-        void FindNext(IReadOnlyList<Fighter> side, ref int next)
-        {
-            for (int i = 0; i < side.Count; i++)
-            {
-                if (side[i] == null || side[i].Remaining > 0) continue;
-                int interval = side[i].Crop.Battle.IntervalMs;
-                int wait = interval - ElapsedMs % interval;
-                if (wait < next - ElapsedMs) next = ElapsedMs + wait;
-            }
-        }
-
-        int Damage(IReadOnlyList<Fighter> side)
-        {
-            int damage = 0;
-            for (int i = 0; i < side.Count; i++)
-            {
-                var plant = side[i];
-                if (plant == null || plant.Remaining > 0) continue;
-                var stats = plant.Crop.Battle;
-                if (ElapsedMs % stats.IntervalMs == 0)
-                    damage += Math.Min(MaxHealth, stats.Damage);
-            }
-            return damage;
-        }
+        public Fighter(CropType crop, int age = 0) : this(new Variety(crop), age) { }
+        public Fighter(Variety variety, int age = 0) { Variety = variety; Age = age; }
     }
 
     public enum BattlePhase { Packing, Planning, Fighting, Result, Finished }
 
-    public sealed class Tournament
+    public sealed partial class Tournament
     {
         readonly Storage farm;
         readonly Func<int, int> roll;
+        readonly (PeriodicStats burn, PeriodicStats poison) effects;
         readonly Fighter[] player = new Fighter[Cells];
         readonly CropType[] offers = new CropType[Offers];
-        // The farm is locked during play. Reservations remain there until actually planted.
+        // Reservations stay in farm storage until planted, including while a series is suspended.
         readonly Dictionary<Storage.Slot, int> reserved = new();
+        internal bool HasChanges { get; set; }
         Storage bag = new();
         public TournamentRules Rules { get; }
         public BattlePhase Phase { get; private set; }
         public int Round { get; private set; }
-        public int Funds { get; private set; }
+        public int Lives { get; private set; } = StartingLives;
+        public long Funds { get; private set; }
         public int Packed => bag.Total;
         public IReadOnlyList<Storage.Slot> Bag => bag.Slots;
         public IReadOnlyList<Fighter> Player { get; }
@@ -92,13 +40,20 @@ namespace Farm
         public IReadOnlyList<CropType> Shop { get; }
         public Duel Fight { get; private set; }
         public bool Shopping => Phase == BattlePhase.Planning && Round > 1;
-        public bool CanAdvance => Phase == BattlePhase.Result && Fight.Won && Round < Rounds;
+        public bool CanAdvance => Phase == BattlePhase.Result && Lives > 0 && Round < Rounds;
+        public bool WonTournament => Phase == BattlePhase.Result && Lives > 0 && Round == Rounds;
+        // Count plants that were mature during this fight, before advancing growth for the next one.
+        public long GoldIncome => CanAdvance
+            ? player.Where(p => p?.Remaining == 0).Sum(p => (long)p.Variety.FertilizerPerRound) : 0;
+        public long RoundIncome => CanAdvance ? Income(Round) + GoldIncome : 0;
 
-        public Tournament(Storage farm, TournamentRules rules, Func<int,int> roll)
+        public Tournament(Storage farm, TournamentRules rules, Func<int,int> roll,
+            (PeriodicStats burn, PeriodicStats poison) effects = default)
         {
             this.farm = farm;
             Rules = rules;
             this.roll = roll;
+            this.effects = effects;
             Player = Array.AsReadOnly(player);
             Shop = Array.AsReadOnly(offers);
         }
@@ -121,6 +76,7 @@ namespace Farm
                 bag.TryTakeOne(Bag.First(s => s.Variety.Matches(seed.Variety)));
                 reserved[seed] = n - 1;
             }
+            HasChanges = true;
             return true;
         }
 
@@ -132,16 +88,17 @@ namespace Farm
             }
             else if (CanAdvance)
             {
-                Funds += Income(Round);
+                Funds += RoundIncome;
                 for (int i = 0; i < Cells; i++)
                     if (player[i] != null && player[i].Remaining > 0)
-                        player[i] = new Fighter(player[i].Crop, player[i].Age + 1);
+                        player[i] = new Fighter(player[i].Variety, player[i].Age + 1);
                 Refill();
             }
             else return false;
             Enemy = Rules.Enemy(++Round, roll);
             Fight = null;
             Phase = BattlePhase.Planning;
+            HasChanges = true;
             return true;
         }
 
@@ -164,7 +121,8 @@ namespace Farm
                 reserved[source]--;
             }
             bag.TryTakeOne(seed);
-            player[cell] = new Fighter(seed.Variety.Crop);
+            player[cell] = new Fighter(seed.Variety);
+            HasChanges = true;
             return true;
         }
 
@@ -173,6 +131,7 @@ namespace Farm
             if (Phase != BattlePhase.Planning || (uint)from >= Cells || (uint)to >= Cells ||
                 player[from] == null || from == to) return false;
             (player[from], player[to]) = (player[to], player[from]);
+            HasChanges = true;
             return true;
         }
 
@@ -181,6 +140,7 @@ namespace Farm
             if (!Shopping || (uint)cell >= Cells || player[cell] == null) return false;
             Funds += Rules.Price(player[cell].Crop) / 2;
             player[cell] = null;
+            HasChanges = true;
             return true;
         }
 
@@ -194,6 +154,7 @@ namespace Farm
             if (!Shopping || Funds < 1) return false;
             Funds--;
             Refill();
+            HasChanges = true;
             return true;
         }
 
@@ -205,14 +166,16 @@ namespace Farm
             Funds -= Rules.Price(crop);
             bag.Add(new Variety(crop), 1);
             offers[index] = null;
+            HasChanges = true;
             return true;
         }
 
         public bool StartFight()
         {
             if (Phase != BattlePhase.Planning) return false;
-            Fight = new Duel(Player, Enemy);
+            Fight = new Duel(Player, Enemy, roll, effects);
             Phase = BattlePhase.Fighting;
+            HasChanges = true;
             return true;
         }
 
@@ -220,7 +183,12 @@ namespace Farm
         {
             if (Phase != BattlePhase.Fighting) return;
             Fight.AdvanceTo(elapsedMs);
-            if (Fight.Ended) Phase = BattlePhase.Result;
+            if (Fight.Ended)
+            {
+                if (!Fight.Won) Lives--;
+                Phase = BattlePhase.Result;
+                HasChanges = true;
+            }
         }
 
         public bool Finish()

@@ -14,14 +14,17 @@ namespace Farm
         public int MutationChance { get; private set; }
         public int SeedPrice { get; private set; }
         public int FruitPrice { get; private set; }
+        public int UnlockLevel { get; private set; }
+        public int HarvestExperience { get; private set; }
         public AttackStats Battle { get; private set; }
         public MutationPool MutationPool { get; private set; }
+        internal bool CanInherit(string id) => Battle?.Ability.Attacks == true || MutationPool?.Find(id)?.RequiresAttack != true;
         public ProduceIcon Icon { get; }
         public CropArt Art { get; }
 
         public CropType(string name, double growthSeconds, int seedYield, int cropYield, int mutationChance,
             ProduceIcon icon = default, MutationPool mutationPool = null, int seedPrice = 1, int fruitPrice = 1,
-            AttackStats battle = null, CropArt art = null)
+            AttackStats battle = null, CropArt art = null, int unlockLevel = 1, int harvestExperience = 1)
         {
             if (!(growthSeconds > 0) || double.IsInfinity(growthSeconds))
                 throw new ArgumentOutOfRangeException(nameof(growthSeconds));
@@ -31,6 +34,10 @@ namespace Farm
                 throw new ArgumentOutOfRangeException(nameof(mutationChance));
             if (seedPrice < 1 || fruitPrice < 1)
                 throw new ArgumentException("Prices must be positive.");
+            if (unlockLevel < 1 || harvestExperience < 1)
+                throw new ArgumentException("Unlock level and harvest experience must be positive.");
+            UnlockLevel = unlockLevel;
+            HarvestExperience = harvestExperience;
             SeedPrice = seedPrice;
             Battle = battle;
             FruitPrice = fruitPrice;
@@ -53,6 +60,8 @@ namespace Farm
             CropYield = next.CropYield;
             MutationChance = next.MutationChance;
             SeedPrice = next.SeedPrice;
+            UnlockLevel = next.UnlockLevel;
+            HarvestExperience = next.HarvestExperience;
             Battle = next.Battle;
             FruitPrice = next.FruitPrice;
             MutationPool = next.MutationPool;
@@ -61,18 +70,39 @@ namespace Farm
 
     public sealed class Variety
     {
-        const string GoldRush = "gold_rush";
         public CropType Crop { get; }
         public IReadOnlyList<string> Mutations { get; }
         public string MutationNames => string.Join(", ", Mutations.Select(id => Crop.MutationPool?.Find(id)?.DisplayName ?? id));
         public int FruitYield => Crop.CropYield + Mutations.Sum(id => Crop.MutationPool?.Find(id)?.ExtraFruits ?? 0);
-        public bool IsGolden => Mutations.Contains(GoldRush);
+        public int SeedYield => checked(Crop.SeedYield + Power(Mutation.Spreader));
+        int Power(string id) => Mutations.Contains(id) ? Crop.MutationPool?.Find(id)?.Power ?? 0 : 0;
+
+        internal static long Boost(long value, int percent) => (value * (100L + percent) + 50) / 100;
+
+        // Resolve against current definitions so F5 also updates seeds already in storage.
+        public AttackStats Battle
+        {
+            get
+            {
+                var stats = Crop.Battle;
+                if (stats == null || Mutations.Count == 0) return stats;
+                var ability = stats.Ability;
+                int boost = Power(Mutation.Overexpression);
+                int damage = ability.Attacks
+                    ? checked((int)Boost((long)stats.Damage + Power(Mutation.Predator), boost)) : stats.Damage;
+                var enhanced = new Ability(ability.Action, checked((int)Boost(ability.Power, boost)), ability.Chance);
+                return new AttackStats(damage, stats.IntervalMs, stats.Growth, enhanced,
+                    ability.Attacks ? Power(Mutation.Toxicity) : 0, ability.Attacks ? Power(Mutation.Vampire) : 0);
+            }
+        }
+        public bool IsGolden => Mutations.Contains(Mutation.GoldRush);
+        public int FertilizerPerRound => IsGolden ? Crop.MutationPool?.Find(Mutation.GoldRush)?.FertilizerPerRound ?? 0 : 0;
         public long SalePrice => Mutations.Aggregate((long)Crop.FruitPrice,
             (price, id) => checked(price * (Crop.MutationPool?.Find(id)?.SaleMultiplier ?? 1)));
 
         // Yield bonuses have already been applied when the fruit enters storage.
         internal Variety AsFruit() => Mutations.Count == 0 ? this : new Variety(Crop,
-            Mutations.Where(id => id == GoldRush || Crop.MutationPool?.Find(id)?.SaleMultiplier > 1).ToArray());
+            Mutations.Where(id => id == Mutation.GoldRush || Crop.MutationPool?.Find(id)?.SaleMultiplier > 1).ToArray());
 
         public Variety(CropType crop, params string[] mutations)
         {
@@ -98,6 +128,7 @@ namespace Farm
         readonly bool keepMutations;
         public IReadOnlyList<Slot> Slots { get; }
         public int Total { get; private set; }
+        internal event Action Changed;
 
         public Storage(bool keepMutations = true)
         {
@@ -118,13 +149,18 @@ namespace Farm
             }
             slot.Count += count;
             Total += count;
+            Changed?.Invoke();
         }
 
-        public bool TryTakeOne(Slot slot)
+        public bool TryTakeOne(Slot slot) => TryTake(slot, 1);
+
+        internal bool TryTake(Slot slot, int count)
         {
-            if (!slots.Contains(slot)) return false;
-            if (--slot.Count == 0) slots.Remove(slot);
-            Total--;
+            if (count < 1 || !slots.Contains(slot) || count > slot.Count) return false;
+            slot.Count -= count;
+            if (slot.Count == 0) slots.Remove(slot);
+            Total -= count;
+            Changed?.Invoke();
             return true;
         }
     }

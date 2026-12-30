@@ -1,5 +1,6 @@
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.UI;
 
 namespace Farm
@@ -10,7 +11,61 @@ namespace Farm
         [SerializeField] Text caption, stock, price, label, description;
         [SerializeField] Button trade;
 
-        public void Bind(UnityEngine.Events.UnityAction onTrade) => trade.onClick.AddListener(onTrade);
+        Button mode, all, clear;
+        Text unit;
+        RectTransform coin;
+
+        public void Bind(UnityAction onTrade, UnityAction toggle, UnityAction selectAll, UnityAction reset)
+        {
+            unit = transform.Find("Unit").GetComponent<Text>();
+            coin = (RectTransform)transform.Find("Coin");
+            mode = Option(transform, "Group", "Выбрать несколько", 0, 204, 306);
+            all = Option(transform, "SelectAll", "Выбрать все", -79, 151, 148);
+            clear = Option(transform, "Clear", "Сбросить", 79, 151, 148);
+            mode.onClick.AddListener(toggle);
+            all.onClick.AddListener(selectAll);
+            clear.onClick.AddListener(reset);
+            trade.onClick.AddListener(onTrade);
+        }
+
+        internal Button Option(Transform parent, string name, string text, float x, float y, float width)
+        {
+            var button = Instantiate(trade, parent);
+            button.name = name;
+            button.interactable = true;
+            button.targetGraphic.color = new Color32(241, 213, 149, 255);
+            var rect = (RectTransform)button.transform;
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, 42);
+            var title = button.GetComponentInChildren<Text>(true);
+            title.rectTransform.sizeDelta = new Vector2(width - 8, 40);
+            title.color = new Color32(80, 48, 28, 255);
+            title.fontSize = title.resizeTextMaxSize = width < 50 ? 26 : 19;
+            title.text = text;
+            return button;
+        }
+
+        public void SetMode(bool buying, bool group)
+        {
+            mode.gameObject.SetActive(!buying);
+            mode.GetComponentInChildren<Text>(true).text = group ? "По одному" : "Выбрать несколько";
+            all.gameObject.SetActive(group);
+            clear.gameObject.SetActive(group);
+            icon.gameObject.SetActive(!group);
+            description.gameObject.SetActive(buying);
+            caption.rectTransform.anchoredPosition = new Vector2(0, group ? -22 : -104);
+            stock.rectTransform.anchoredPosition = new Vector2(0, group ? -74 : -142);
+            unit.text = group ? "Итого" : "Цена за штуку";
+        }
+
+        public void ShowGroup(int amount, int available, long total, bool valid)
+        {
+            caption.text = "Групповая продажа";
+            all.interactable = amount < available;
+            clear.interactable = amount > 0;
+            Show($"Выбрано {amount} из {available}", total, "Продать выбранное", valid);
+        }
 
         public void ShowSeed(Field field, CropType crop)
         {
@@ -19,18 +74,19 @@ namespace Farm
             icon.SetKind(Badge.Kind.Crop);
             icon.SetProduce(crop);
             caption.text = crop.Name;
-            description.text = $"Время роста: {crop.GrowthSeconds:0.##} сек.\nПлодов за сбор: {crop.CropYield}";
-            Show($"Обычных семян: {amount}", crop.SeedPrice, "Купить", field.CanBuySeed(crop));
+            description.text = $"Рост {FarmHud.FormatGrowthTime(crop.GrowthSeconds)}  ·  Плодов {crop.CropYield}\n+{crop.HarvestExperience} опыта за сбор";
+            string action = field.Level < crop.UnlockLevel ? $"С уровня {crop.UnlockLevel}" : "Купить";
+            Show($"Обычных семян: {amount}", crop.SeedPrice, action, field.CanBuySeed(crop));
         }
 
         public void ShowFruit(Storage.Slot slot)
         {
             var fruit = slot.Variety;
             icon.SetKind(Badge.Kind.Crop);
-            icon.SetProduce(fruit.Crop, fruit.IsGolden);
+            icon.SetProduce(fruit);
             caption.text = fruit.Crop.Name;
-            description.text = fruit.IsGolden ? "Золотой плод" : "Обычный плод";
-            Show($"В хранилище: {slot.Count}", fruit.SalePrice, "Продать", true);
+            string kind = fruit.IsGolden ? "Золотой плод" : "Обычный плод";
+            Show($"{kind}  ·  В запасе {slot.Count}", fruit.SalePrice, "Продать", true);
         }
 
         public void ShowBrush(Field field)
@@ -41,10 +97,24 @@ namespace Farm
             Show($"В запасе: {field.Brushes}", Field.BrushPrice, "Купить", field.CanBuyBrush);
         }
 
+        public void ShowClock(Field field)
+        {
+            icon.SetKind(Badge.Kind.Clock);
+            caption.text = "Часы";
+            description.text = $"Сокращают время роста\nодного растения на {Field.ClockMinutes} мин";
+            Show($"В запасе: {field.Clocks}", Field.ClockPrice, "Купить", field.CanBuyClock);
+        }
+
         void Show(string quantity, long cost, string action, bool available)
         {
             stock.text = quantity;
             price.text = cost.ToString();
+            float extra = Mathf.Clamp((price.text.Length - 5) * 14, 0, 94);
+            unit.rectTransform.sizeDelta = new Vector2(174 - extra, 42);
+            unit.rectTransform.anchoredPosition = new Vector2(-65 - extra/2, -246);
+            price.rectTransform.anchoredPosition = new Vector2(119 - extra/2, -246);
+            price.rectTransform.sizeDelta = new Vector2(74 + extra, 42);
+            coin.anchoredPosition = new Vector2(58 - extra, -252);
             label.text = action;
             label.color = available ? new Color32(255,244,208,255) : new Color32(85,80,62,255);
             trade.interactable = available;

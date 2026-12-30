@@ -34,7 +34,7 @@ namespace Farm
             field = state;
             crops = definitions;
             font = face;
-            entry = ActionButton(transform, "Tournament", "Турнир", 335,46,200,56,Honey, Open);
+            entry = ActionButton(transform, "Tournament", "Турнир", 447,46,184,56,Honey, Open);
             entry.anchorMin = entry.anchorMax = new Vector2(.5f,0);
             entry.SetAsFirstSibling();
             entry.GetChild(0).GetComponent<RectTransform>().anchoredPosition = new Vector2(17,0);
@@ -48,16 +48,21 @@ namespace Farm
         void Open()
         {
             if (IsOpen) return;
-            hud.SetCrossing(false);
-            if (field.Seeds == 0)
+            hud.CancelTool();
+            if (field.CurrentTournament == null && field.Seeds == 0)
             {
                 hud.BalanceStatus("Соберите урожай или купите семена");
                 return;
             }
             try
             {
-                var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath,FileName), crops);
-                Run = new Tournament(field.SeedStorage, rules, n => UnityEngine.Random.Range(0,n));
+                Run = field.CurrentTournament;
+                if (Run == null)
+                {
+                    var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath,FileName), crops);
+                    Run = new Tournament(field.SeedStorage, rules, n => UnityEngine.Random.Range(0,n), field.Effects);
+                    field.SetTournament(Run);
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
             {
@@ -73,12 +78,24 @@ namespace Farm
             cover.anchorMax = Vector2.one;
             stage = Node(cover,"Stage",0,0,1030,780);
             Fit();
-            PackScreen();
+            if (Run.Phase == BattlePhase.Packing) PackScreen();
+            else
+            {
+                BuildBoards();
+                chosen = Run.Bag.FirstOrDefault();
+                if (Run.Phase == BattlePhase.Planning) Plan();
+                else
+                {
+                    ShowFight();
+                    if (Run.Phase == BattlePhase.Result) Result();
+                }
+            }
         }
 
         void Close()
         {
             if (!IsOpen || !Run.Finish()) return;
+            field.SetTournament(null);
             Run = null;
             Remove(cover);
             cover = stage = controls = modal = null;
@@ -127,16 +144,16 @@ namespace Farm
                 var plant = slot.Variety;
                 int count = Run.Selected(slot);
                 var row = Box(items,"Seed"+i,0,top-i*94,616,86,count>0 ? Hex(0xD6E99A) : Toast,16,Shape.Flat);
-                Produce(row,plant.Crop,-262,0,68);
-                Label(row,plant.Crop.Name+"   × "+slot.Count,-97,22,244,28,21,Ink,TextAnchor.MiddleLeft);
-                Label(row,plant.Mutations.Count==0 ? "Обычные семена" : plant.MutationNames,-79,-2,280,22,16,Pine,TextAnchor.MiddleLeft);
-                Label(row,Stats(plant.Crop),-77,-24,284,20,16,Ink,TextAnchor.MiddleLeft);
+                Produce(row,plant,-262,0,68);
+                Label(row,plant.Crop.Name+"   × "+slot.Count,-65,29,308,26,21,Ink,TextAnchor.MiddleLeft);
+                Label(row,plant.Mutations.Count==0 ? "Обычные семена" : plant.MutationNames,-65,2,308,28,16,Pine,TextAnchor.MiddleLeft);
+                Label(row,Stats(plant),-65,-27,308,30,16,Ink,TextAnchor.MiddleLeft);
                 ActionButton(row,"Minus","-",124,0,53,52,Cream,()=>{ Run.Pack(slot,false); PackScreen(); },count>0);
                 Label(row,count.ToString(),190,0,58,50,25,Ink);
                 ActionButton(row,"Plus","+",254,0,53,52,Honey,()=>{ Run.Pack(slot,true); PackScreen(); },
                     count<slot.Count && Run.Packed<SeedLimit);
             }
-            Label(controls,"Для победы нужно выиграть три боя подряд",0,-202+shift,600,36,19,Pine);
+            Label(controls,$"Продержитесь {Rounds} раундов. У вас {StartingLives} жизни.\nКаждое поражение отнимает одну жизнь.",0,-202+shift,614,52,19,Pine);
             ActionButton(controls,"Cancel","На ферму",-174,-277+shift,238,60,Toast,Close);
             ActionButton(controls,"Enter","К расстановке",118,-277+shift,336,60,Green,NextRound,Run.Packed>0);
         }
@@ -214,23 +231,62 @@ namespace Farm
 
         void Result()
         {
+            RefreshLives();
             bool won = Run.Fight.Won;
             bool tie = Run.Fight.PlayerHp == 0 && Run.Fight.EnemyHp == 0;
-            string title = Run.CanAdvance ? "Раунд выигран!" : won ? "Победа в турнире!" : "Поражение";
-            string body = Run.CanAdvance ? $"Получено удобрений: {Income(Run.Round)}.\nРастения выросли на один раунд."
-                : won ? "Вы выиграли все три раунда." : tie ? "Обе стороны потеряли всё здоровье.\nТурнир завершён." :
-                    $"Соперник победил в раунде {Run.Round}.";
+            string title = Run.WonTournament ? "Победа в турнире!" : !Run.CanAdvance ? "Турнир окончен"
+                : won ? "Раунд выигран!" : "Раунд проигран";
+            string loss = tie ? "Оба потеряли всё здоровье." : "Соперник победил.";
+            string body;
+            if (Run.CanAdvance)
+            {
+                string bonus = Run.GoldIncome > 0 ? $" (за золото +{Run.GoldIncome})" : "";
+                string status = won ? $"Осталось жизней: {Run.Lives}" : $"{loss} Осталось жизней: {Run.Lives}";
+                body = $"{status}\nУдобрения +{Run.RoundIncome}{bonus}\nРастения выросли на один раунд.";
+            }
+            else if (Run.WonTournament)
+                body = (won ? "Финальный бой выигран." : "Финальный бой проигран, но вы выжили.") +
+                    $"\nПройдено раундов: {Rounds}. Осталось жизней: {Run.Lives}.";
+            else
+                body = $"{loss}\nВ раунде {Run.Round} вы потеряли последнюю жизнь.";
             var panel = Dialog(title,body);
-            Icon(panel,won ? Shape.Medal : Shape.Sun,0,157,86);
+            Icon(panel,won || Run.WonTournament ? Shape.Medal : Shape.Sun,0,157,86);
             if (Run.CanAdvance)
                 ActionButton(panel,"Continue","К покупкам",0,-93,318,60,Green,NextRound);
             else ActionButton(panel,"Return","На ферму",0,-93,318,60,Honey,Close);
         }
 
-        static string Stats(CropType crop)
+        static string MutationLabel(Variety plant, string fallback) => plant.Mutations.Count switch
         {
-            var s = crop.Battle;
-            return $"Урон {s.Damage} / {s.IntervalMs/1000f:0.###} с   ·   "+(s.Growth==0 ? "Сразу" : $"Рост {s.Growth} р.");
+            0 => fallback,
+            <= 2 => plant.MutationNames,
+            _ => $"Мутаций: {plant.Mutations.Count}"
+        };
+
+        static string Stats(Variety plant, bool details = false)
+        {
+            var s = plant.Battle;
+            var a = s.Ability;
+            string action = a.Action switch
+            {
+                BattleAction.Armor => $"Броня +{a.Power}",
+                BattleAction.Ignite => $"Урон {s.Damage}, поджог +{a.Power}",
+                BattleAction.Extinguish => $"Тушит {a.Power} очк. поджога",
+                BattleAction.Block => $"Блокировка на {a.Power/1000f:0.###} с",
+                BattleAction.Counter => $"Ответ {a.Power}% урона, шанс {a.Chance}%",
+                BattleAction.Cross => $"+{a.Power}% скорости крестом",
+                BattleAction.Diagonal => $"+{a.Power}% скорости по диагонали",
+                BattleAction.BreakArmor => $"Урон {s.Damage}, +{a.Power}% по броне",
+                _ => $"Урон {s.Damage}"
+            };
+            if (s.Poison > 0) action += $" · яд +{s.Poison}";
+            if (s.LifeSteal > 0) action += $" · лечение {s.LifeSteal}%";
+            string timing = a.Passive ? "" : $"Раз в {s.IntervalMs/1000f:0.###} с · ";
+            bool separate = details || s.Poison > 0 || s.LifeSteal > 0 || plant.FertilizerPerRound > 0;
+            string growth = s.Growth==0 ? "Сразу" : $"Рост {s.Growth} р.";
+            string bonus = plant.FertilizerPerRound > 0
+                ? (details ? "\n" : " · ") + $"+{plant.FertilizerPerRound} удобр. за раунд" : "";
+            return action + (separate ? "\n" : " · ") + timing + growth + bonus;
         }
 
         static void Remove(RectTransform rect)
@@ -264,14 +320,21 @@ namespace Farm
         static RectTransform Icon(Transform parent,Shape shape,float x,float y,float size) =>
             Box(parent,shape.ToString(),x,y,size,size,Color.white,0,shape);
 
-        static RectTransform Produce(Transform parent,CropType crop,float x,float y,float size)
+        static RectTransform Produce(Transform parent,Variety plant,float x,float y,float size) =>
+            Produce(parent,plant.Crop,x,y,size,plant.IsGolden);
+
+        static RectTransform Produce(Transform parent,CropType crop,float x,float y,float size,bool golden=false)
         {
             if (crop.Art == null)
-                return Icon(parent,crop.Icon==ProduceIcon.Cabbage ? Shape.Cabbage : Shape.Carrot,x,y,size);
+            {
+                var icon = Icon(parent,crop.Icon==ProduceIcon.Cabbage ? Shape.Cabbage : Shape.Carrot,x,y,size);
+                icon.GetComponent<GardenGraphic>().golden = golden;
+                return icon;
+            }
             var rect = Node(parent, crop.Icon.ToString(), x, y, size, size);
             var image = rect.gameObject.AddComponent<RawImage>();
             image.texture = crop.Art.poses;
-            image.uvRect = CropArt.Frame(0);
+            image.uvRect = CropArt.Frame(golden ? CropArt.Gold : 0);
             image.raycastTarget = false;
             return rect;
         }

@@ -6,6 +6,10 @@ namespace Farm
     [Serializable]
     public sealed class Mutation
     {
+        public const string Fertility = "fertility", GoldRush = "gold_rush",
+            Spreader = "spreader", Toxicity = "toxicity", Vampire = "vampire",
+            Predator = "predator", Overexpression = "overexpression";
+
         [SerializeField] string id;
         [SerializeField] string displayName;
         [SerializeField, Min(1)] int weight;
@@ -20,6 +24,9 @@ namespace Farm
         public int InheritanceChance => inheritanceChance;
         public int ExtraFruits => extraFruits;
         public int SaleMultiplier => saleMultiplier;
+        public int Power { get; }
+        public int FertilizerPerRound { get; }
+        public bool RequiresAttack => Id is Toxicity or Vampire or Predator;
         public Color32 BedColor => bedColor.a == 0 ? DefaultColor(id) : bedColor;
 
         internal static readonly Color32 Purple = new(185, 87, 255, 255);
@@ -28,15 +35,15 @@ namespace Farm
         // Also used for older tables without a color column and the built-in crop data.
         internal static Color32 DefaultColor(string mutationId)
         {
-            if (mutationId == "fertility") return Purple;
-            if (mutationId == "gold_rush") return Gold;
+            if (mutationId == Fertility) return Purple;
+            if (mutationId == GoldRush) return Gold;
             uint hash = 0;
             foreach (char c in mutationId) hash = unchecked(hash * 31 + c);
             return Color.HSVToRGB(hash % 360 / 360f, .8f, 1);
         }
 
         public Mutation(string id, string displayName, int weight, int inheritanceChance, int extraFruits,
-            int saleMultiplier = 1, Color32 bedColor = default)
+            int saleMultiplier = 1, Color32 bedColor = default, int power = 0, int fertilizerPerRound = 0)
         {
             this.id = id;
             this.displayName = displayName;
@@ -45,6 +52,8 @@ namespace Farm
             this.extraFruits = extraFruits;
             this.saleMultiplier = saleMultiplier;
             this.bedColor = bedColor;
+            Power = power;
+            FertilizerPerRound = fertilizerPerRound;
         }
     }
 

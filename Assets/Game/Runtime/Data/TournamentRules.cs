@@ -5,28 +5,73 @@ using System.Linq;
 
 namespace Farm
 {
+    public enum BattleAction { Hit, Armor, Ignite, Block, Counter, Cross, Diagonal, Extinguish, BreakArmor }
+
+    public readonly struct Ability
+    {
+        public readonly BattleAction Action;
+        public readonly int Power, Chance;
+        public bool Passive => Action is BattleAction.Cross or BattleAction.Diagonal or BattleAction.Counter;
+        public bool Friendly => Action is BattleAction.Armor or BattleAction.Extinguish;
+        public bool Attacks => Action is BattleAction.Hit or BattleAction.Ignite or BattleAction.BreakArmor;
+
+        public Ability(BattleAction action, int power, int chance = 0)
+        {
+            if (power < 0 || chance < 0 || chance > 100)
+                throw new ArgumentOutOfRangeException(nameof(power));
+            Action = action;
+            Power = power;
+            Chance = chance;
+        }
+    }
+
+    public sealed class PeriodicStats
+    {
+        public readonly int Damage, IntervalMs, Ticks;
+        public PeriodicStats(int damage, int intervalMs, int ticks)
+        {
+            if (damage < 1 || intervalMs < 1 || ticks < 1)
+                throw new ArgumentException("Invalid periodic damage");
+            Damage = damage;
+            IntervalMs = intervalMs;
+            Ticks = ticks;
+        }
+    }
+
     public sealed class AttackStats
     {
         public int Damage { get; }
         public int IntervalMs { get; }
         public int Growth { get; }
 
-        public AttackStats(int damage, int intervalMs, int growth)
+        public Ability Ability { get; }
+        public int Poison { get; }
+        public int LifeSteal { get; }
+
+        public AttackStats(int damage, int intervalMs, int growth, Ability ability = default,
+            int poison = 0, int lifeSteal = 0)
         {
-            if (damage <= 0 || intervalMs <= 0 || growth < 0)
+            if (damage <= 0 || intervalMs <= 0 || growth < 0 || poison < 0 || lifeSteal < 0 || lifeSteal > 100)
                 throw new ArgumentException("Invalid combat stats");
+            Poison = poison;
+            LifeSteal = lifeSteal;
             Damage = damage;
             IntervalMs = intervalMs;
             Growth = growth;
+            Ability = ability;
         }
     }
 
     public sealed class TournamentRules
     {
         public const string FileName = "Tournament.txt";
-        public const int Rounds = 3, Cells = 16, SeedLimit = 5, MaxHealth = 200;
+        public const int Rounds = 10, StartingLives = 3, Cells = 16, SeedLimit = 5, MaxHealth = 200;
         public const int Offers = 5, DroughtStart = 30;
-        public static int Income(int wonRound) => wonRound switch { 1 => 10, 2 => 15, _ => 0 };
+        // The first two shops can fill the board. Later shops fund replacements and rerolls.
+        public static int Income(int round) => round switch
+        {
+            1 => 10, 2 => 15, >= 3 and < Rounds => 6, _ => 0
+        };
 
         readonly Dictionary<CropType, int> prices = new();
         readonly List<Fighter[]>[] boards = Enumerable.Range(0, Rounds).Select(_ => new List<Fighter[]>()).ToArray();
@@ -62,11 +107,19 @@ namespace Farm
                     {
                         if (cell != ".")
                         {
-                            var parts = cell.Split(':');
+                            var tokens = cell.Split('+');
+                            var parts = tokens[0].Split(':');
                             int age = 0;
                             if (parts.Length > 2 || parts.Length == 2 && (!int.TryParse(parts[1], out age) || age < 0))
                                 throw Error($"Неверный возраст {cell}");
-                            board[index] = new Fighter(Crop(parts[0]), age);
+                            var crop = Crop(parts[0]);
+                            var mutations = tokens.Skip(1).ToArray();
+                            foreach (string id in mutations)
+                                if (crop.MutationPool?.Find(id) == null || !crop.CanInherit(id))
+                                    throw Error($"Недопустимая мутация {id} у растения {parts[0]}");
+                            if (mutations.Distinct().Count() != mutations.Length)
+                                throw Error($"Повтор мутации в клетке {cell}");
+                            board[index] = new Fighter(new Variety(crop, mutations), age);
                         }
                         index++;
                     }

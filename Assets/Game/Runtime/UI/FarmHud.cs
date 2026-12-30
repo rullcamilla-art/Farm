@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -16,7 +17,9 @@ namespace Farm
         [SerializeField] ShopWindow shop;
         Field state;
         Badge[] harvestMarkers;
-        Button brush;
+        Button brush, clock;
+        Badge levelBar;
+        Text levelLabel;
         TournamentWindow tournament;
         public bool InTournament => tournament && tournament.IsOpen;
 
@@ -25,8 +28,11 @@ namespace Farm
             tournament = gameObject.AddComponent<TournamentWindow>();
             tournament.Bind(this, state, crops, hint.font);
         }
-        Text brushLabel, brushCount;
-        public bool Crossing { get; private set; }
+        enum Tool { None, Brush, Clock }
+        Tool tool;
+        Text brushLabel, brushCount, clockLabel, clockCount;
+        public bool Crossing => tool == Tool.Brush;
+        public bool UsingClock => tool == Tool.Clock;
         public int FirstParent { get; private set; } = -1;
         double noticeUntil;
         string notice;
@@ -34,59 +40,100 @@ namespace Farm
         public void Bind(Field field, System.Action<int, Storage.Slot> plant)
         {
             state = field;
+            CreateLevelBar();
             harvestMarkers = new Badge[field.Count];
-            brush = Instantiate(openSeeds, transform);
-            brush.name = "Brush";
-            var rect = (RectTransform)brush.transform;
-            rect.SetAsFirstSibling();
-            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 0);
-            rect.anchoredPosition = new Vector2(-335, 46);
-            rect.sizeDelta = new Vector2(214, 56);
-            brushLabel = rect.Find("Label").GetComponent<Text>();
-            brushLabel.rectTransform.anchoredPosition = new Vector2(-1, 1);
-            brushLabel.rectTransform.sizeDelta = new Vector2(112, 42);
-            brushCount = rect.Find("Count").GetComponent<Text>();
-            brushCount.rectTransform.anchoredPosition = new Vector2(75, 1);
-            brush.onClick.AddListener(ToggleBrush);
-            SetCrossing(false);
+            brush = CreateTool("Brush", -420, Tool.Brush, out brushLabel, out brushCount);
+            clock = CreateTool("Clock", -196, Tool.Clock, out clockLabel, out clockCount);
+            CancelTool();
+            ((RectTransform)hint.transform.parent).anchoredPosition = new Vector2(133, 46);
             hint.resizeTextForBestFit = true;
             hint.resizeTextMaxSize = hint.fontSize;
-            storage.Bind(plant);
+            storage.Bind(plant, field);
             shop.Bind(state, Refresh);
-            openShop.onClick.AddListener(() => SetCrossing(false));
-            openSeeds.onClick.AddListener(() => SetCrossing(false));
-            openFruits.onClick.AddListener(() => SetCrossing(false));
+            openShop.onClick.AddListener(CancelTool);
+            openSeeds.onClick.AddListener(CancelTool);
+            openFruits.onClick.AddListener(CancelTool);
             openShop.onClick.AddListener(shop.Open);
             openSeeds.onClick.AddListener(() => storage.Show(state.SeedStorage, true));
             openFruits.onClick.AddListener(() => storage.Show(state.FruitStorage, false));
             Refresh();
         }
 
-        void ToggleBrush()
+        void CreateLevelBar()
         {
-            if (WindowOpen) return;
-            if (state.Brushes == 0)
-            {
-                shop.OpenBrush();
-                return;
-            }
-            noticeUntil = 0;
-            SetCrossing(!Crossing);
+            var offset = new Vector2(96, 0);
+            openSeeds.targetGraphic.rectTransform.anchoredPosition -= offset;
+            openFruits.targetGraphic.rectTransform.anchoredPosition -= offset;
+            ((RectTransform)coins.transform.parent).anchoredPosition += offset;
+            openShop.targetGraphic.rectTransform.anchoredPosition += offset;
+            levelBar = new GameObject("Level", typeof(RectTransform), typeof(Badge)).GetComponent<Badge>();
+            levelBar.SetKind(Badge.Kind.Level);
+            var rect = levelBar.rectTransform;
+            rect.SetParent(transform, false);
+            rect.SetAsFirstSibling();
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 1);
+            rect.anchoredPosition = new Vector2(52, -48);
+            rect.sizeDelta = new Vector2(212, 56);
+            levelLabel = Instantiate(coins, rect);
+            levelLabel.name = "Label";
+            levelLabel.rectTransform.anchoredPosition = new Vector2(0, 7);
+            levelLabel.rectTransform.sizeDelta = new Vector2(184, 28);
+            levelLabel.alignment = TextAnchor.MiddleCenter;
+            levelLabel.resizeTextForBestFit = true;
+            levelLabel.fontSize = levelLabel.resizeTextMaxSize = 19;
+            levelLabel.resizeTextMinSize = 11;
         }
 
-        public void SetCrossing(bool active)
+        Button CreateTool(string name, float x, Tool action, out Text label, out Text count)
         {
-            Crossing = active;
+            var button = Instantiate(openSeeds, transform);
+            button.name = name;
+            var rect = (RectTransform)button.transform;
+            rect.SetAsFirstSibling();
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 0);
+            rect.anchoredPosition = new Vector2(x, 46);
+            rect.sizeDelta = new Vector2(214, 56);
+            label = rect.Find("Label").GetComponent<Text>();
+            label.rectTransform.anchoredPosition = new Vector2(-1, 1);
+            label.rectTransform.sizeDelta = new Vector2(112, 42);
+            count = rect.Find("Count").GetComponent<Text>();
+            count.rectTransform.anchoredPosition = new Vector2(75, 1);
+            button.onClick.AddListener(() => ToggleTool(action));
+            return button;
+        }
+
+        void ToggleTool(Tool action)
+        {
+            if (WindowOpen) return;
+            noticeUntil = 0;
+            bool cancel = action == tool;
+            CancelTool();
+            if (cancel) return;
+            if (action == Tool.Brush && state.Brushes == 0) shop.OpenBrush();
+            else if (action == Tool.Clock && state.Clocks == 0) shop.OpenClock();
+            else SetTool(action);
+        }
+
+        public void CancelTool() => SetTool(Tool.None);
+
+        void SetTool(Tool active)
+        {
+            tool = active;
             FirstParent = -1;
-            brush.GetComponent<Badge>().SetKind(active ? Badge.Kind.ActiveBrush : Badge.Kind.Brush);
-            RefreshBrush();
+            brush.GetComponent<Badge>().SetKind(Crossing ? Badge.Kind.ActiveBrush : Badge.Kind.Brush);
+            clock.GetComponent<Badge>().SetKind(UsingClock ? Badge.Kind.ActiveClock : Badge.Kind.Clock);
+            RefreshTools();
         }
 
         public void SelectParent(int plot) => FirstParent = plot;
 
-        public bool CanSelect(int plot, double now) => FirstParent < 0
-            ? state.HasPartner(plot, now)
-            : FirstParent == plot || state.CanCross(FirstParent, plot, now);
+        public bool CanSelect(int plot, double now)
+        {
+            if (UsingClock) return state.CanUseClock(plot, now);
+            if (!Crossing) return true;
+            return FirstParent < 0 ? state.HasPartner(plot, now)
+                : FirstParent == plot || state.CanCross(FirstParent, plot, now);
+        }
 
         public void ShowHarvestMarker(int plot, Camera camera, CropView plant)
         {
@@ -131,17 +178,27 @@ namespace Farm
             seeds.text = state.Seeds.ToString();
             harvest.text = state.Harvest.ToString();
             coins.text = state.Coins.ToString();
-            RefreshBrush();
+            levelLabel.text = state.AtMaxLevel ? $"Ур. {state.Level}  ·  Максимум" :
+                $"Ур. {state.Level}  ·  {state.LevelProgress}/{state.LevelCost} опыта";
+            levelBar.SetProgress(state.AtMaxLevel ? 1 : (float)state.LevelProgress / state.LevelCost);
+            RefreshTools();
         }
 
-        void RefreshBrush()
+        void RefreshTools()
         {
             brushCount.text = state.Brushes.ToString();
             brushLabel.text = Crossing ? "Отмена" : state.Brushes > 0 ? "Скрестить" : "Купить";
+            clockCount.text = state.Clocks.ToString();
+            clockLabel.text = UsingClock ? "Отмена" : state.Clocks > 0 ? "Ускорить" : "Часы";
         }
 
         public void ChooseSeed(int plot) => storage.Show(state.SeedStorage, true, plot);
-        public void ShowHarvest(HarvestResult result) => storage.ShowHarvest(result);
+        public void ShowHarvest(HarvestResult result)
+        {
+            var unlocked = state.Crops.Where(c => c.UnlockLevel > result.PreviousLevel && c.UnlockLevel <= result.Level)
+                .OrderBy(c => c.UnlockLevel).Select(c => c.Name);
+            storage.ShowHarvest(result, string.Join(", ", unlocked));
+        }
         public void BalanceStatus(string message, bool error = false)
         {
             notice = message;
@@ -156,7 +213,7 @@ namespace Farm
         }
         public void CloseStorage()
         {
-            SetCrossing(false);
+            CancelTool();
             storage.gameObject.SetActive(false);
             shop.gameObject.SetActive(false);
         }
@@ -164,16 +221,25 @@ namespace Farm
         bool WindowOpen => storage.gameObject.activeSelf || shop.gameObject.activeSelf;
 
         public bool BlocksField(Vector2 position) => WindowOpen || InTournament || tournament.Hit(position) ||
+            RectTransformUtility.RectangleContainsScreenPoint(levelBar.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(brush.targetGraphic.rectTransform, position) ||
+            RectTransformUtility.RectangleContainsScreenPoint(clock.targetGraphic.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(openShop.targetGraphic.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint((RectTransform)coins.transform.parent, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(openSeeds.targetGraphic.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(openFruits.targetGraphic.rectTransform, position);
 
+        internal static string FormatGrowthTime(double seconds)
+        {
+            long minutes = (long)System.Math.Ceiling(seconds / 60);
+            return seconds < 3600 ? $"{minutes} мин" : $"{minutes / 60} ч {minutes % 60} мин";
+        }
+
         public void Guide(Field field, int hovered, double now)
         {
             tournament.ShowEntry(!WindowOpen);
             brush.gameObject.SetActive(!WindowOpen);
+            clock.gameObject.SetActive(!WindowOpen);
             bool showingNotice = now < noticeUntil;
             hint.transform.parent.gameObject.SetActive(showingNotice || !WindowOpen);
             if (showingNotice)
@@ -182,6 +248,18 @@ namespace Farm
                 return;
             }
             if (WindowOpen) return;
+            if (UsingClock)
+            {
+                if (!field.CanUseClock(hovered, now))
+                    hint.text = $"Выберите растение · -{Field.ClockMinutes} мин";
+                else
+                {
+                    double remaining = field.RemainingSeconds(hovered, now);
+                    string effect = remaining <= Field.ClockSeconds ? "Созреет сразу" : $"-{Field.ClockMinutes} мин";
+                    hint.text = $"{field.PlantedAt(hovered).Crop.Name} · {effect}";
+                }
+                return;
+            }
             if (Crossing)
             {
                 hint.text = BrushGuide(hovered, now);
@@ -190,11 +268,14 @@ namespace Farm
             if (hovered >= 0 && !field.IsEmpty(hovered))
             {
                 var plant = field.PlantedAt(hovered);
-                string action = field.Progress(hovered, now) >= 1 ? "Нажмите, чтобы собрать урожай" : "Урожай ещё растёт";
+                double remaining = field.RemainingSeconds(hovered, now);
+                string action = remaining == 0 ? "Нажмите, чтобы собрать урожай" :
+                    $"До созревания {FormatGrowthTime(remaining)}";
                 hint.text = plant.Mutations.Count == 0 ? action : $"{plant.MutationNames}\n{action}";
                 return;
             }
-            if (field.Seeds > 0)
+            if (field.Seeds > 0 && (field.CurrentTournament == null ||
+                field.SeedStorage.Slots.Any(slot => field.Available(slot) > 0)))
             {
                 for (int i = 0; i < field.Count; i++)
                     if (field.IsEmpty(i))
@@ -209,7 +290,7 @@ namespace Farm
                     hint.text = "Нажмите на растение, чтобы собрать";
                     return;
                 }
-            hint.text = "Дождитесь созревания";
+            hint.text = field.CurrentTournament == null ? "Дождитесь созревания" : "Нажмите «Турнир», чтобы продолжить";
         }
 
         string BrushGuide(int hovered, double now)

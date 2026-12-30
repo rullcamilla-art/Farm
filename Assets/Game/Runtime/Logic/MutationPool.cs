@@ -9,6 +9,7 @@ namespace Farm
         readonly Mutation[] entries;
         readonly Dictionary<string, Mutation> byId = new(StringComparer.Ordinal);
         readonly int totalWeight;
+        readonly int supportWeight;
 
         public MutationPool(params Mutation[] entries)
         {
@@ -23,9 +24,11 @@ namespace Farm
                 if (!byId.TryAdd(entry.Id, entry))
                     throw new ArgumentException($"Duplicate mutation ID: {entry.Id}.");
                 if (entry.Weight <= 0 || entry.InheritanceChance < 0 ||
-                    entry.InheritanceChance > 100 || entry.ExtraFruits < 0 || entry.SaleMultiplier < 1)
+                    entry.InheritanceChance > 100 || entry.ExtraFruits < 0 || entry.SaleMultiplier < 1 || entry.Power < 0 ||
+                    entry.FertilizerPerRound < 0 || entry.Id != Mutation.GoldRush && entry.FertilizerPerRound != 0)
                     throw new ArgumentException($"Invalid mutation parameters: {entry.Id}.");
                 totalWeight = checked(totalWeight + entry.Weight);
+                if (!entry.RequiresAttack) supportWeight += entry.Weight;
             }
         }
 
@@ -36,9 +39,13 @@ namespace Farm
         {
             var seed = Inherit(plant, roll);
             if (roll(100) >= seed.Crop.MutationChance) return seed;
-            int choice = roll(totalWeight);
+            bool attacks = seed.Crop.Battle?.Ability.Attacks == true;
+            int weight = attacks ? totalWeight : supportWeight;
+            if (weight == 0) return seed;
+            int choice = roll(weight);
             foreach (var entry in entries)
             {
+                if (!attacks && entry.RequiresAttack) continue;
                 choice -= entry.Weight;
                 if (choice >= 0) continue;
                 if (seed.Mutations.Contains(entry.Id)) return seed;
@@ -52,6 +59,7 @@ namespace Farm
             if (plant.Mutations.Count == 0) return plant;
             var inherited = plant.Mutations.Where(id =>
             {
+                if (!plant.Crop.CanInherit(id)) return false;
                 int chance = Find(id)?.InheritanceChance ?? 100;
                 return chance == 100 || roll(100) < chance;
             }).ToArray();

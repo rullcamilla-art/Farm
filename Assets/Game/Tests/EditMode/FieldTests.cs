@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 
 namespace Farm.Tests
@@ -5,6 +6,85 @@ namespace Farm.Tests
     public class FieldTests
     {
         static readonly Mutation Fertility = new("fertility", "Плодовитость", 100, 100, 1);
+
+        [Test]
+        public void ClocksRemoveTenMinutesEachAndPreserveElapsedGrowth()
+        {
+            var field = new Field(2);
+            var plant = new Variety(new CropType("A", 1800, 1, 1, 0));
+            field.Place(0, plant, 100);
+            field.Place(1, plant, 100);
+            field.RestoreProgress(0, 0, 3, 0);
+            Assert.IsTrue(field.TryUseClock(0, 400));
+            Assert.AreEqual(900, field.RemainingSeconds(0, 400));
+            Assert.AreEqual(.5, field.Progress(0, 400));
+            Assert.AreEqual(1500, field.RemainingSeconds(1, 400));
+            Assert.IsFalse(field.TryHarvest(0, 400));
+            Assert.IsTrue(field.TryUseClock(0, 700));
+            Assert.AreEqual(0, field.RemainingSeconds(0, 700));
+            Assert.IsFalse(field.TryUseClock(0, 700));
+            Assert.AreEqual(1, field.Clocks);
+            Assert.IsTrue(field.TryHarvest(0, 700));
+        }
+
+        [Test]
+        public void OneCoinBuysOneClockThatRipensOnlyTheSelectedShortCrop()
+        {
+            var field = new Field(4);
+            var plant = new Variety(new CropType("A", 10, 1, 1, 0), "fertility");
+            field.Place(0, plant, 0);
+            field.Place(1, plant, 0);
+            field.PlaceRipe(2, plant);
+            Assert.IsFalse(field.TryBuyClock());
+            Assert.IsFalse(field.TryUseClock(0, 3));
+            field.FruitStorage.Add(plant, 1);
+            Assert.IsTrue(field.TrySellFruit(field.FruitStorage.Slots[0]));
+            field.HasChanges = false;
+            Assert.IsTrue(field.TryBuyClock());
+            Assert.IsTrue(field.HasChanges);
+            Assert.AreEqual(0, field.Coins);
+            Assert.IsFalse(field.TryBuyClock());
+            field.HasChanges = false;
+            Assert.IsFalse(field.TryUseClock(-1, 3));
+            Assert.IsFalse(field.TryUseClock(3, 3));
+            Assert.IsFalse(field.TryUseClock(2, 3));
+            Assert.IsFalse(field.TryUseClock(1, 10));
+            Assert.IsFalse(field.HasChanges);
+            Assert.AreEqual(1, field.Clocks);
+            Assert.IsTrue(field.TryUseClock(0, 3));
+            Assert.IsTrue(field.HasChanges);
+            Assert.AreEqual(0, field.Clocks);
+            Assert.AreEqual(1, field.Progress(0, 3));
+            Assert.AreSame(plant, field.PlantedAt(0));
+            Assert.AreEqual(.3, field.Progress(1, 3));
+            Assert.AreEqual(0, field.Harvest);
+            Assert.AreEqual(0, field.Experience);
+            Assert.IsTrue(field.TryHarvest(0, 3));
+        }
+
+        [Test]
+        public void SpreaderOnlyIncreasesNextHarvestAndCountsOnceAcrossParents()
+        {
+            var pool = new MutationPool(new Mutation("spreader", "Распространитель", 1, 100, 0, power: 1));
+            var crop = new CropType("A", 1, 2, 1, 100, mutationPool: pool);
+            int rolls = 0;
+            var field = new Field(2, _ => { rolls++; return 0; });
+            field.PlaceRipe(0, new Variety(crop));
+            Assert.IsTrue(field.TryHarvest(0, 0, out var first));
+            Assert.AreEqual(2, first.Seeds[0].Count);
+            Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[0], 0));
+            Assert.IsTrue(field.TryHarvest(0, 1, out var next));
+            Assert.AreEqual(3, next.Seeds[0].Count);
+            Assert.AreEqual(10, rolls);
+            Assert.IsEmpty(field.FruitStorage.Slots[0].Variety.Mutations);
+            foreach (string firstId in new[] { "fertility", "spreader" })
+            {
+                field.PlaceRipe(0, new Variety(crop, firstId));
+                field.PlaceRipe(1, new Variety(crop, "spreader"));
+                Assert.IsTrue(field.TryCross(0, 1, 2, out var cross));
+                Assert.AreEqual(3, cross.Seeds[0].Count);
+            }
+        }
 
         [Test]
         public void CrossCombinesMutationsAndPaysBothHarvestsButOnlyOneSeedYield()
@@ -112,6 +192,57 @@ namespace Farm.Tests
             Assert.AreEqual(0, field.Coins);
             Assert.AreEqual(3, seed.Count);
             Assert.IsTrue(field.TryPlant(0, seed, 0));
+        }
+
+        [Test]
+        public void BatchSaleValidatesAllStacksBeforeChangingStorageOrCoins()
+        {
+            var field = new Field(1);
+            var pool = new MutationPool(new Mutation("gold_rush", "Золотая лихорадка", 1, 100, 0, 3));
+            var crop = new CropType("A", 1, 1, 1, 0, mutationPool: pool, fruitPrice: 10);
+            field.FruitStorage.Add(new Variety(crop), 4);
+            field.FruitStorage.Add(new Variety(crop, "gold_rush"), 2);
+            field.SeedStorage.Add(new Variety(crop), 5);
+            var plain = field.FruitStorage.Slots[0];
+            var gold = field.FruitStorage.Slots[1];
+            var sale = new Dictionary<Storage.Slot, int>();
+            Assert.IsFalse(field.TrySellFruits(sale));
+            sale[plain] = 3;
+            sale[field.SeedStorage.Slots[0]] = 1;
+            Assert.IsFalse(field.TrySellFruits(sale));
+            sale.Remove(field.SeedStorage.Slots[0]);
+            foreach (int invalid in new[] { -1, 0, 3 })
+            {
+                sale[gold] = invalid;
+                Assert.IsFalse(field.TrySellFruits(sale));
+            }
+            Assert.AreEqual(0, field.Coins);
+            Assert.AreEqual(6, field.Harvest);
+            sale[gold] = 2;
+            Assert.IsTrue(field.TrySaleTotal(sale, out long total));
+            Assert.AreEqual(90, total);
+            Assert.IsTrue(field.TrySellFruits(sale));
+            Assert.AreEqual(total, field.Coins);
+            Assert.AreEqual(1, field.Harvest);
+            Assert.AreSame(plain, field.FruitStorage.Slots[0]);
+            Assert.AreEqual(1, plain.Count);
+            Assert.AreEqual(5, field.Seeds);
+            sale[plain] = 1;
+            Assert.IsFalse(field.TrySellFruits(sale));
+            Assert.AreEqual(1, field.Harvest);
+        }
+
+        [Test]
+        public void BatchSaleRejectsOverflowWithoutSpendingFruit()
+        {
+            var pool = new MutationPool(new Mutation("gold_rush", "Gold", 1, 100, 0, int.MaxValue));
+            var crop = new CropType("A", 1, 1, 1, 0, mutationPool: pool, fruitPrice: int.MaxValue);
+            var field = new Field(1);
+            field.FruitStorage.Add(new Variety(crop, "gold_rush"), 3);
+            var slot = field.FruitStorage.Slots[0];
+            Assert.IsFalse(field.TrySellFruits(new Dictionary<Storage.Slot, int> { [slot] = 3 }));
+            Assert.AreEqual(3, field.Harvest);
+            Assert.AreEqual(0, field.Coins);
         }
 
         [Test]

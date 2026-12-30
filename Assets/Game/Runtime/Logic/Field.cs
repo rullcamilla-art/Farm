@@ -11,6 +11,9 @@ namespace Farm
         public IReadOnlyList<Storage.Slot> Fruits { get; }
         public IReadOnlyList<Storage.Slot> Seeds { get; }
         public bool IsCross { get; }
+        public long ExperienceGained { get; internal set; }
+        public int PreviousLevel { get; internal set; }
+        public int Level { get; internal set; }
 
         internal HarvestResult(Variety plant, Storage seeds, Variety other = null)
         {
@@ -31,6 +34,13 @@ namespace Farm
         readonly Func<int, int> roll;
         readonly List<CropType> crops = new();
         public IReadOnlyList<CropType> Crops => crops;
+        IReadOnlyList<long> thresholds = new long[] { 0 };
+        public long Experience { get; private set; }
+        public int Level { get; private set; } = 1;
+        public bool AtMaxLevel => Level == thresholds.Count;
+        public long LevelProgress => Experience - thresholds[Level - 1];
+        public long LevelCost => AtMaxLevel ? 0 : thresholds[Level] - thresholds[Level - 1];
+        public (PeriodicStats burn, PeriodicStats poison) Effects { get; internal set; }
 
         public Storage SeedStorage { get; } = new();
         public Storage FruitStorage { get; } = new(keepMutations: false);
@@ -40,7 +50,21 @@ namespace Farm
         public const int BrushPrice = 50;
         public int Brushes { get; private set; } = 3;
         public bool CanBuyBrush => Coins >= BrushPrice && Brushes < int.MaxValue;
+        public const int ClockPrice = 1;
+        public const int ClockMinutes = 10;
+        public const int ClockSeconds = ClockMinutes * 60;
+        public int Clocks { get; private set; }
+        public bool CanBuyClock => Coins >= ClockPrice && Clocks < int.MaxValue;
         public int Count => plots.Length;
+        internal bool HasChanges { get; set; }
+        public Tournament CurrentTournament { get; private set; }
+        internal void SetTournament(Tournament tournament)
+        {
+            CurrentTournament = tournament;
+            MarkChanged();
+        }
+
+        public int Available(Storage.Slot seed) => seed.Count - (CurrentTournament?.Selected(seed) ?? 0);
 
         public Field(int plots, double growthSeconds, int seedYield, int cropYield, int ripePlot)
             : this(plots, new Variety(new CropType("", growthSeconds, seedYield, cropYield, 0)), ripePlot) { }
@@ -55,6 +79,20 @@ namespace Farm
             if (plots <= 0) throw new ArgumentOutOfRangeException(nameof(plots));
             this.plots = new (Variety, double)[plots];
             this.roll = roll ?? new Random().Next;
+            // Tournament planting also spends seeds directly from the farm.
+            SeedStorage.Changed += MarkChanged;
+            FruitStorage.Changed += MarkChanged;
+        }
+
+        void MarkChanged() => HasChanges = true;
+
+        internal void RestoreProgress(long coins, int brushes, int clocks, long experience)
+        {
+            Coins = coins;
+            Brushes = brushes;
+            Clocks = clocks;
+            Experience = experience;
+            UpdateLevel();
         }
 
         internal void RegisterCrop(CropType crop)
@@ -62,13 +100,28 @@ namespace Farm
             if (!crops.Contains(crop)) crops.Add(crop);
         }
 
-        public void PlaceRipe(int plot, Variety initial)
+        internal void ApplyLevels(IReadOnlyList<long> levels)
+        {
+            thresholds = levels;
+            Level = 1;
+            UpdateLevel();
+        }
+
+        void UpdateLevel()
+        {
+            while (!AtMaxLevel && Experience >= thresholds[Level]) Level++;
+        }
+
+        public void PlaceRipe(int plot, Variety initial) => Place(plot, initial, double.NegativeInfinity);
+
+        internal void Place(int plot, Variety initial, double start)
         {
             if (plot < 0 || plot >= Count) throw new ArgumentOutOfRangeException(nameof(plot));
             if (initial == null) throw new ArgumentNullException(nameof(initial));
             if (!IsEmpty(plot)) throw new InvalidOperationException($"Plot {plot} is already occupied.");
-            plots[plot] = (initial, double.NegativeInfinity);
+            plots[plot] = (initial, start);
             RegisterCrop(initial.Crop);
+            MarkChanged();
         }
 
         internal void KeepRipePlants(double now)
@@ -101,11 +154,37 @@ namespace Farm
             if (!CanBuyBrush) return false;
             Coins -= BrushPrice;
             Brushes++;
+            MarkChanged();
+            return true;
+        }
+
+        public bool TryBuyClock()
+        {
+            if (!CanBuyClock) return false;
+            Coins -= ClockPrice;
+            Clocks++;
+            MarkChanged();
+            return true;
+        }
+
+        public double RemainingSeconds(int plot, double now) => IsEmpty(plot) ? 0 :
+            Math.Max(0, PlantedAt(plot).Crop.GrowthSeconds - (now - plots[plot].start));
+
+        public bool CanUseClock(int plot, double now) =>
+            Clocks > 0 && plot >= 0 && plot < Count && RemainingSeconds(plot, now) > 0;
+
+        public bool TryUseClock(int plot, double now)
+        {
+            if (!CanUseClock(plot, now)) return false;
+            plots[plot].start = RemainingSeconds(plot, now) <= ClockSeconds
+                ? double.NegativeInfinity : plots[plot].start - ClockSeconds;
+            Clocks--;
+            MarkChanged();
             return true;
         }
 
         public bool CanBuySeed(CropType crop) =>
-            crops.Contains(crop) && Coins >= crop.SeedPrice && Seeds < int.MaxValue;
+            crops.Contains(crop) && Level >= crop.UnlockLevel && Coins >= crop.SeedPrice && Seeds < int.MaxValue;
 
         public bool TryBuySeed(CropType crop)
         {
@@ -115,12 +194,31 @@ namespace Farm
             return true;
         }
 
-        public bool TrySellFruit(Storage.Slot slot)
+        public bool TrySellFruit(Storage.Slot slot) =>
+            slot != null && TrySellFruits(new Dictionary<Storage.Slot, int> { [slot] = 1 });
+
+        public bool TrySaleTotal(IReadOnlyDictionary<Storage.Slot, int> amounts, out long total)
         {
-            if (slot == null) return false;
-            long price = slot.Variety.SalePrice;
-            if (Coins > long.MaxValue - price || !FruitStorage.TryTakeOne(slot)) return false;
-            Coins += price;
+            total = 0;
+            if (amounts == null || amounts.Count == 0) return false;
+            long sum = 0;
+            foreach (var (slot, count) in amounts)
+            {
+                if (!FruitStorage.Slots.Contains(slot) || count < 1 || count > slot.Count) return false;
+                long price = slot.Variety.SalePrice;
+                if (price > (long.MaxValue - Coins - sum) / count) return false;
+                sum += price * count;
+            }
+            total = sum;
+            return true;
+        }
+
+        public bool TrySellFruits(IReadOnlyDictionary<Storage.Slot, int> amounts)
+        {
+            // Validate the entire selection before removing any fruit.
+            if (!TrySaleTotal(amounts, out long total)) return false;
+            foreach (var (slot, count) in amounts) FruitStorage.TryTake(slot, count);
+            Coins += total;
             return true;
         }
         public double Progress(int plot, double now) => IsEmpty(plot) ? 0 :
@@ -128,7 +226,7 @@ namespace Farm
 
         public bool TryPlant(int plot, Storage.Slot seed, double now)
         {
-            if (!IsEmpty(plot) || !SeedStorage.TryTakeOne(seed)) return false;
+            if (!IsEmpty(plot) || seed == null || Available(seed) <= 0 || !SeedStorage.TryTakeOne(seed)) return false;
             plots[plot] = (seed.Variety, now);
             return true;
         }
@@ -141,12 +239,14 @@ namespace Farm
             if (!CanCross(first, second, now)) return false;
             var a = PlantedAt(first);
             var b = PlantedAt(second);
+            var inherited = a.Mutations.Union(b.Mutations).Where(a.Crop.CanInherit);
+            var offspring = new Variety(a.Crop, inherited.ToArray());
+            int seedCount = offspring.SeedYield;
             if ((long)Harvest + a.FruitYield + b.FruitYield > int.MaxValue ||
-                Seeds > int.MaxValue - a.Crop.SeedYield) return false;
+                Seeds > int.MaxValue - seedCount) return false;
 
             var seeds = new Storage();
-            var offspring = new Variety(a.Crop, a.Mutations.Union(b.Mutations).ToArray());
-            seeds.Add(offspring, a.Crop.SeedYield);
+            seeds.Add(offspring, seedCount);
             result = new HarvestResult(a, seeds, b);
             Store(result);
             plots[first] = plots[second] = default;
@@ -160,8 +260,10 @@ namespace Farm
             if (Progress(plot, now) < 1) return false;
             var plant = plots[plot].variety;
             var crop = plant.Crop;
+            int seedCount = plant.SeedYield;
+            if (Harvest > int.MaxValue - plant.FruitYield || Seeds > int.MaxValue - seedCount) return false;
             var seeds = new Storage();
-            for (int i = 0; i < crop.SeedYield; i++)
+            for (int i = 0; i < seedCount; i++)
                 seeds.Add(crop.MutationPool?.CreateSeed(plant, roll) ?? plant, 1);
 
             result = new HarvestResult(plant, seeds);
@@ -174,6 +276,12 @@ namespace Farm
         {
             foreach (var slot in result.Fruits) FruitStorage.Add(slot.Variety, slot.Count);
             foreach (var slot in result.Seeds) SeedStorage.Add(slot.Variety, slot.Count);
+            result.PreviousLevel = Level;
+            long reward = result.Plant.Crop.HarvestExperience * (result.IsCross ? 2L : 1L);
+            result.ExperienceGained = Math.Min(reward, Math.Max(0, thresholds[^1] - Experience));
+            Experience += result.ExperienceGained;
+            UpdateLevel();
+            result.Level = Level;
         }
 
         public bool TryUse(int plot, double now) => IsEmpty(plot)

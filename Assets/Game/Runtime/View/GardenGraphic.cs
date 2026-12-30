@@ -11,11 +11,29 @@ namespace Farm
         public Shape shape;
         public float radius = 14;
         public int variant;
+        public bool golden;
+        Variety plotPlant;
         VertexHelper mesh;
         Vector2 origin;
         float unit;
 
-        static Color32 Ink(int rgb) => new((byte)(rgb>>16), (byte)(rgb>>8), (byte)rgb, 255);
+        public void SetPlotPlant(Variety plant)
+        {
+            plotPlant = plant;
+            SetVerticesDirty();
+        }
+
+        Color32 Ink(int rgb)
+        {
+            var tint = new Color32((byte)(rgb>>16), (byte)(rgb>>8), (byte)rgb, 255);
+            if (!golden) return tint;
+            // Carrot and cabbage are vector icons. Preserve the outlines, midtones and highlights.
+            float light = (.3f*tint.r + .6f*tint.g + .1f*tint.b) / 255f;
+            var amber = new Color32(255, 191, 18, 255);
+            return light < .55f
+                ? Color32.Lerp(new Color32(76, 35, 7, 255), amber, Mathf.InverseLerp(.21f, .55f, light))
+                : Color32.Lerp(amber, new Color32(255, 255, 181, 255), Mathf.InverseLerp(.55f, .90f, light));
+        }
 
         protected override void OnPopulateMesh(VertexHelper helper)
         {
@@ -49,6 +67,7 @@ namespace Farm
                         Oval(x,y,2.5f,2,18,0x914726);
                         Oval(x,y+1,2.1f,1.4f,18,0xE39954);
                     }
+                    if (plotPlant?.Mutations.Count > 0) DrawMutationFrame(w-2,h-2);
                 }
                 return;
             }
@@ -143,6 +162,20 @@ namespace Farm
                     for(int i=0;i<3;i++) Oval(0,0,30,10,i*60,0xFFF9D0);
                     Oval(0,0,12,12,0,0xFFAC18);
                     break;
+            }
+        }
+
+        void DrawMutationFrame(float w, float h)
+        {
+            Vector2 Project(Vector3 p) => origin + new Vector2(p.x*w, p.z*h) / MutationFrame.Extent;
+            foreach (var (outer, inner, tint, start) in MutationFrame.Sections(plotPlant))
+            {
+                int i = mesh.currentVertCount;
+                mesh.AddVert(Project(outer), tint, Vector2.zero);
+                mesh.AddVert(Project(inner), tint, Vector2.zero);
+                if (start) continue;
+                mesh.AddTriangle(i-2, i-1, i);
+                mesh.AddTriangle(i, i-1, i+1);
             }
         }
 

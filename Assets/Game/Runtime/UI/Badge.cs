@@ -6,11 +6,20 @@ namespace Farm
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Badge : MaskableGraphic
     {
-        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent }
+        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent, Level, Clock, ActiveClock }
         [SerializeField] Kind kind;
         ProduceIcon produce;
         [SerializeField] RawImage portrait;
         bool golden;
+        Variety plant;
+        float progress;
+
+        public void SetProgress(float value)
+        {
+            if (progress == value) return;
+            progress = value;
+            SetVerticesDirty();
+        }
 
         public static Badge CreateHarvestMarker(Transform parent, int plot)
         {
@@ -27,14 +36,22 @@ namespace Farm
         {
             if (kind == value) return;
             kind = value;
+            plant = null;
             if (portrait) portrait.enabled = false;
             SetVerticesDirty();
         }
 
         public void SetProduce(CropType crop, bool gold = false) => SetProduce(crop.Icon, gold, crop.Art);
 
+        public void SetProduce(Variety variety)
+        {
+            SetProduce(variety.Crop, variety.IsGolden);
+            plant = variety;
+        }
+
         public void SetProduce(ProduceIcon value, bool gold = false, CropArt art = null)
         {
+            plant = null;
             if (art != null)
             {
                 if (!portrait)
@@ -51,6 +68,27 @@ namespace Farm
             produce = value;
             golden = gold;
             SetVerticesDirty();
+        }
+
+        void MutationRing(VertexHelper mesh, Vector2 center, float radius)
+        {
+            int count = plant.Mutations.Count;
+            int steps = Mathf.CeilToInt(48f / count);
+            for (int i = 0; i < count; i++)
+            {
+                var tint = MutationFrame.Tint(plant, i);
+                for (int j = 0; j <= steps; j++)
+                {
+                    float angle = Mathf.PI * (.25f + 2f * (i + (float)j / steps) / count);
+                    Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                    int k = mesh.currentVertCount;
+                    mesh.AddVert(center + direction * radius, tint, Vector2.zero);
+                    mesh.AddVert(center + direction * (radius - 3.5f), tint, Vector2.zero);
+                    if (j == 0) continue;
+                    mesh.AddTriangle(k-2, k-1, k);
+                    mesh.AddTriangle(k, k-1, k+1);
+                }
+            }
         }
 
         protected override void OnPopulateMesh(VertexHelper mesh)
@@ -105,13 +143,43 @@ namespace Farm
             Rounded(center + Vector2.down*4, size, new Color32(45,34,21,80));
             Rounded(center, size, dark ? new Color32(40,59,39,245) : new Color32(111,65,35,255));
             if (dark) return;
-            Rounded(center+Vector2.up, size-Vector2.one*2, kind == Kind.Shop || kind == Kind.ActiveBrush
+            Rounded(center+Vector2.up, size-Vector2.one*2, kind == Kind.Shop || kind == Kind.ActiveBrush || kind == Kind.ActiveClock
                 ? new Color32(255,202,79,255) : new Color32(255,244,208,255));
             Vector2 icon = center + Vector2.left * (size.x - size.y);
+            if (kind == Kind.Level)
+            {
+                var track = center + Vector2.down * 11;
+                float width = size.x - 24;
+                Rounded(track, new(width, 6), new Color32(129, 94, 49, 255));
+                Rounded(track, new(width - 1, 5), new Color32(226, 205, 154, 255));
+                if (progress > 0)
+                {
+                    float fill = Mathf.Lerp(5, width - 1, progress);
+                    Rounded(track + Vector2.left * (width - 1 - fill), new(fill, 5), new Color32(87, 160, 49, 255));
+                }
+                return;
+            }
             if (kind == Kind.Brush || kind == Kind.ActiveBrush)
             {
                 Oval(icon, new(21,21), 0, new Color32(187,231,247,255));
                 Brush(icon, 1);
+                return;
+            }
+            if (kind == Kind.Clock || kind == Kind.ActiveClock)
+            {
+                var ink = new Color32(38,73,77,255);
+                Oval(icon, new(21,21), 0, ink);
+                Oval(icon, new(19,19), 0, new Color32(64,185,170,255));
+                Oval(icon, new(16,16), 0, new Color32(255,253,227,255));
+                for (int i = 0; i < 12; i++)
+                {
+                    float angle = i * 30;
+                    Vector2 tick = Quaternion.Euler(0,0,angle) * Vector2.up;
+                    Oval(icon + tick * 13.5f, new(1, i % 3 == 0 ? 2 : 1), angle, ink);
+                }
+                Oval(icon + Vector2.up * 5, new(1.6f,6), 0, ink);
+                Oval(icon + new Vector2(3,-2), new(5,1.8f), -34, ink);
+                Oval(icon, new(2.6f,2.6f), 0, new Color32(231,90,35,255));
                 return;
             }
             if (kind == Kind.Wallet)
@@ -133,6 +201,7 @@ namespace Farm
                 return;
             }
             Oval(icon, new(21,21), 0, golden ? new Color32(255,214,78,255) : new Color32(240,219,168,255));
+            if (plant?.Mutations.Count > 0) MutationRing(mesh, icon, size.y - 1);
             if (kind == Kind.Seed)
             {
                 Oval(icon + new Vector2(-4,-3),new(7,12),-38,new Color32(137,74,34,255));

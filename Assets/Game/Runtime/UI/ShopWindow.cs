@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
@@ -12,8 +13,10 @@ namespace Farm
         [SerializeField] CatalogList list;
         [SerializeField] ShopDetails details;
         Field field;
+        CropType[] products;
         Action refreshHud;
-        bool buying;
+        readonly Dictionary<Storage.Slot, int> amounts = new();
+        bool buying, group;
         int selected;
 
         public void Bind(Field state, Action refresh)
@@ -21,24 +24,33 @@ namespace Farm
             field = state;
             refreshHud = refresh;
             list.Bind(Select);
-            details.Bind(Trade);
+            details.Bind(Trade, ToggleGroup, () => SelectAll(true), () => SelectAll(false));
             buy.onClick.AddListener(() => Show(true));
             sell.onClick.AddListener(() => Show(false));
             close.onClick.AddListener(() => gameObject.SetActive(false));
         }
 
-        public void Open() => Show(field.Harvest == 0 || field.CanBuyBrush || field.Crops.Any(field.CanBuySeed));
-        public void OpenBrush() => Show(true, true);
+        int BrushIndex => field.Crops.Count;
+        int ClockIndex => BrushIndex + 1;
 
-        public void Show(bool purchase, bool brush = false)
+        public void Open() => Show(field.Harvest == 0 || field.CanBuyClock || field.CanBuyBrush || field.Crops.Any(field.CanBuySeed));
+        public void OpenBrush() => Show(true, true);
+        public void OpenClock() => ShowCatalog(true, ClockIndex);
+
+        public void Show(bool purchase, bool brush = false) => ShowCatalog(purchase, brush ? BrushIndex : 0);
+
+        void ShowCatalog(bool purchase, int index)
         {
             buying = purchase;
-            selected = brush ? field.Crops.Count : 0;
+            group = false;
+            amounts.Clear();
+            products = null;
+            selected = index;
             gameObject.SetActive(true);
             SetTab(buy, buying);
             SetTab(sell, !buying);
             Refresh();
-            list.ResetScroll(brush);
+            list.ResetScroll(purchase && index >= BrushIndex);
         }
 
         static void SetTab(Button tab, bool active)
@@ -50,23 +62,79 @@ namespace Farm
         public void Refresh()
         {
             balance.text = field.Coins.ToString();
+            if (buying)
+            {
+                var previous = products != null && selected < products.Length ? products[selected] : null;
+                products = field.Crops.OrderBy(c => c.UnlockLevel).ToArray();
+                if (previous != null) selected = Array.IndexOf(products, previous);
+            }
             var fruits = field.FruitStorage.Slots;
-            int count = buying ? field.Crops.Count + 1 : fruits.Count;
+            int count = buying ? ClockIndex + 1 : fruits.Count;
             empty.gameObject.SetActive(count == 0);
             details.gameObject.SetActive(count > 0);
+            details.SetMode(buying, group);
             list.SetCount(count);
             message.text = "";
             for (int i = 0; i < count; i++)
             {
-                if (buying) list[i].ShowProduct(i == field.Crops.Count ? null : field.Crops[i]);
-                else list[i].Show(fruits[i], false);
+                if (group)
+                {
+                    var slot = fruits[i];
+                    list[i].Show(slot, false);
+                    list[i].ShowAmounts(details, slot, value => SetAmount(slot, value));
+                    continue;
+                }
+                list[i].AmountLayout(false);
+                if (!buying) list[i].Show(fruits[i], false);
+                else if (i == ClockIndex) list[i].ShowConsumable("Часы", Badge.Kind.Clock);
+                else if (i == BrushIndex) list[i].ShowConsumable("Кисточка", Badge.Kind.Brush);
+                else list[i].ShowProduct(products[i], field.Level);
             }
-            if (count > 0) Select(Math.Min(selected, count - 1));
+            if (group) RefreshGroup();
+            else if (count > 0) Select(Math.Min(selected, count - 1));
+        }
+
+        void ToggleGroup()
+        {
+            group = !group;
+            amounts.Clear();
+            Refresh();
+        }
+
+        void SelectAll(bool select)
+        {
+            amounts.Clear();
+            if (select)
+                foreach (var slot in field.FruitStorage.Slots) amounts.Add(slot, slot.Count);
+            RefreshGroup();
+        }
+
+        void SetAmount(Storage.Slot slot, int value)
+        {
+            if (value <= 0) amounts.Remove(slot);
+            else amounts[slot] = Math.Min(value, slot.Count);
+            RefreshGroup();
+        }
+
+        void RefreshGroup()
+        {
+            var fruits = field.FruitStorage.Slots;
+            for (int i = 0; i < fruits.Count; i++)
+                list[i].SetAmount(amounts.GetValueOrDefault(fruits[i]));
+            bool valid = field.TrySaleTotal(amounts, out long total);
+            details.ShowGroup(amounts.Values.Sum(), field.Harvest, total, valid);
+            message.text = amounts.Count > 0 && !valid ? "Не удалось рассчитать сумму. Уменьшите количество плодов." : "";
         }
 
         void Select(int index)
         {
             selected = index;
+            if (group)
+            {
+                var slot = field.FruitStorage.Slots[index];
+                SetAmount(slot, amounts.ContainsKey(slot) ? 0 : 1);
+                return;
+            }
             list.Highlight(index);
             message.text = "";
             if (!buying)
@@ -74,22 +142,55 @@ namespace Farm
                 details.ShowFruit(field.FruitStorage.Slots[index]);
                 return;
             }
-            if (index == field.Crops.Count) details.ShowBrush(field);
-            else details.ShowSeed(field, field.Crops[index]);
-            if (!field.CanBuyBrush && !field.Crops.Any(field.CanBuySeed))
+            long price;
+            if (index == ClockIndex)
+            {
+                details.ShowClock(field);
+                price = Field.ClockPrice;
+            }
+            else if (index == BrushIndex)
+            {
+                details.ShowBrush(field);
+                price = Field.BrushPrice;
+            }
+            else
+            {
+                var crop = products[index];
+                details.ShowSeed(field, crop);
+                if (field.Level < crop.UnlockLevel)
+                {
+                    message.text = "Собирайте урожай, чтобы повысить уровень фермы.";
+                    return;
+                }
+                price = crop.SeedPrice;
+            }
+            if (field.Coins < price)
                 message.text = "Не хватает монет. Продайте плоды.";
         }
 
         void Trade()
         {
-            bool brush = buying && selected == field.Crops.Count;
+            if (group)
+            {
+                long coins = field.Coins;
+                if (!field.TrySellFruits(amounts)) { RefreshGroup(); return; }
+                int sold = amounts.Values.Sum();
+                amounts.Clear();
+                refreshHud();
+                Refresh();
+                message.text = $"Продано плодов: {sold}  •  +{field.Coins - coins}";
+                return;
+            }
+            bool brush = buying && selected == BrushIndex;
+            bool clock = buying && selected == ClockIndex;
             long before = field.Coins;
             bool success = !buying ? field.TrySellFruit(field.FruitStorage.Slots[selected]) :
-                brush ? field.TryBuyBrush() : field.TryBuySeed(field.Crops[selected]);
+                clock ? field.TryBuyClock() : brush ? field.TryBuyBrush() : field.TryBuySeed(products[selected]);
             refreshHud();
             Refresh();
             if (!success) return;
             message.text = !buying ? $"Плод продан  •  +{field.Coins - before}" :
+                clock ? $"Куплены часы  •  -{Field.ClockPrice}" :
                 brush ? $"Куплена кисточка  •  -{Field.BrushPrice}" : $"Куплено семя  •  -{before - field.Coins}";
         }
     }

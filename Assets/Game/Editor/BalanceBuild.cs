@@ -25,7 +25,8 @@ namespace Farm.Editor
                 throw new BuildFailedException(ex.Message);
             }
 
-            foreach (string file in new[] { BalanceTables.Plants, BalanceTables.Mutations })
+            foreach (string file in new[] { BalanceTables.Plants, BalanceTables.Levels, BalanceTables.Mutations,
+                         BalanceTables.Abilities })
                 context.AddAdditionalPathToStreamingAssets(Path.Combine(directory, file), $"{BalanceTables.Folder}/{file}");
         }
     }

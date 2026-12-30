@@ -8,8 +8,67 @@ namespace Farm
         [SerializeField] Button button;
         [SerializeField] GameObject seedIcon, fruitIcon, highlight;
         [SerializeField] Text caption, count;
+        Button minus, plus, all;
+        System.Action<int> setAmount;
+        int amount, available;
 
-        public void Bind(UnityEngine.Events.UnityAction select) => button.onClick.AddListener(select);
+        public void Bind(UnityEngine.Events.UnityAction select)
+        {
+            button.onClick.AddListener(select);
+            // CatalogList grows by cloning its first row, including any existing controls.
+            if (button.transform.Find("Minus")) BindAmounts();
+        }
+
+        void BindAmounts()
+        {
+            minus = button.transform.Find("Minus").GetComponent<Button>();
+            plus = button.transform.Find("Plus").GetComponent<Button>();
+            all = button.transform.Find("All").GetComponent<Button>();
+            minus.onClick.AddListener(() => setAmount(amount - 1));
+            plus.onClick.AddListener(() => setAmount(amount + 1));
+            all.onClick.AddListener(() => setAmount(available));
+        }
+
+        public void ShowAmounts(ShopDetails details, Storage.Slot slot, System.Action<int> change)
+        {
+            if (!minus)
+            {
+                details.Option(button.transform, "Minus", "-", 28, 31, 40);
+                details.Option(button.transform, "Plus", "+", 143, 31, 40);
+                details.Option(button.transform, "All", "Все", 198, 31, 59);
+                BindAmounts();
+            }
+            AmountLayout(true);
+            available = slot.Count;
+            setAmount = change;
+            var fruit = slot.Variety;
+            caption.fontSize = caption.resizeTextMaxSize = 18;
+            string price = fruit.IsGolden ? $"Золотой · {fruit.SalePrice} мон." : $"{fruit.SalePrice} мон. за шт.";
+            caption.text = $"{fruit.Crop.Name}\n{price}";
+        }
+
+        public void SetAmount(int value)
+        {
+            amount = value;
+            count.text = $"{amount}/{available}";
+            minus.interactable = amount > 0;
+            plus.interactable = all.interactable = amount < available;
+            SetSelected(amount > 0);
+        }
+
+        public void AmountLayout(bool group)
+        {
+            if (!minus) return;
+            minus.gameObject.SetActive(group);
+            plus.gameObject.SetActive(group);
+            all.gameObject.SetActive(group);
+            caption.rectTransform.anchoredPosition = new Vector2(group ? -82 : -18, 0);
+            caption.rectTransform.sizeDelta = new Vector2(group ? 166 : 294, 62);
+            count.rectTransform.anchoredPosition = new Vector2(group ? 85 : 169, 0);
+            count.rectTransform.sizeDelta = new Vector2(group ? 72 : 94, 62);
+            count.alignment = group ? TextAnchor.MiddleCenter : TextAnchor.MiddleRight;
+            count.fontSize = count.resizeTextMaxSize = group ? 20 : 25;
+        }
 
         public void SetSelected(bool selected)
         {
@@ -23,17 +82,25 @@ namespace Farm
             Display(variety, isSeed, variety.Crop.Name, slot.Count, false);
         }
 
-        public void ShowProduct(CropType crop)
+        public void ShowProduct(CropType crop, int level)
+        {
+            ShowProductIcon(crop.Name, Badge.Kind.Crop).SetProduce(crop);
+            if (level < crop.UnlockLevel) count.text = $"Ур. {crop.UnlockLevel}";
+        }
+
+        public void ShowConsumable(string name, Badge.Kind kind) => ShowProductIcon(name, kind);
+
+        Badge ShowProductIcon(string name, Badge.Kind kind)
         {
             button.enabled = true;
             seedIcon.SetActive(false);
             fruitIcon.SetActive(true);
             var icon = fruitIcon.GetComponent<Badge>();
-            icon.SetKind(crop == null ? Badge.Kind.Brush : Badge.Kind.Crop);
-            if (crop != null) icon.SetProduce(crop);
+            icon.SetKind(kind);
             caption.fontSize = caption.resizeTextMaxSize = 24;
-            caption.text = crop?.Name ?? "Кисточка";
+            caption.text = name;
             count.text = "";
+            return icon;
         }
 
         public void ShowReward(Variety variety, bool isSeed, int amount, bool crossed)
@@ -49,6 +116,7 @@ namespace Farm
             button.enabled = true;
             string detail = isSeed ? variety.MutationNames : variety.IsGolden ? "Золотой плод" : "";
             caption.fontSize = detail.Length == 0 ? 24 : isSeed && variety.Mutations.Count > 1 ? 15 : 20;
+            caption.resizeTextMinSize = 11;
             caption.resizeTextMaxSize = caption.fontSize;
             caption.text = detail.Length == 0 ? name : $"{name}\n{detail}";
             count.text = $"× {amount}";
@@ -58,7 +126,7 @@ namespace Farm
             if (showSeed) return;
             var icon = fruitIcon.GetComponent<Badge>();
             icon.SetKind(Badge.Kind.Crop);
-            icon.SetProduce(variety.Crop, variety.IsGolden);
+            icon.SetProduce(variety);
         }
     }
 }

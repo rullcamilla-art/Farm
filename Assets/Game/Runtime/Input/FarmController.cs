@@ -24,6 +24,10 @@ namespace Farm
         readonly Dictionary<CropType, CropView> models = new();
         readonly Dictionary<string, CropType> crops = new();
         string balanceDirectory;
+        internal static string SavePathOverride { get; set; }
+        FarmSave save;
+        double retryAfter;
+        int savedFightTime;
         CropView[] plants;
         InputAction click, reload;
         Pointer brushDrag;
@@ -33,7 +37,6 @@ namespace Farm
 
         void Awake()
         {
-            State = new Field(beds.Length, limit => Random.Range(0, limit));
             plants = new CropView[beds.Length];
             foreach (var crop in cropCatalog)
             {
@@ -43,45 +46,147 @@ namespace Farm
                 if (!crops.TryAdd(crop.Id, type))
                     throw new System.InvalidOperationException($"Duplicate crop ID: {crop.Id}.");
                 models.Add(type, crop.Model);
-                State.RegisterCrop(type);
             }
-            foreach (var entry in startingPlants)
+            balanceDirectory = BalanceTables.DirectoryFor(Application.dataPath, Application.isEditor);
+            var tables = ReadBalance(balanceDirectory, true);
+            State = LoadFarm(tables);
+            for (int i = 0; i < State.Count; i++)
             {
-                if (!entry.Crop || !crops.TryGetValue(entry.Crop.Id, out var type))
-                    throw new System.InvalidOperationException($"Unknown crop on plot {entry.Plot}.");
-                State.PlaceRipe(entry.Plot, new Variety(type));
-                plants[entry.Plot] = Instantiate(models[type], beds[entry.Plot]);
+                var plant = State.PlantedAt(i);
+                if (plant == null) continue;
+                plants[i] = Instantiate(models[plant.Crop], beds[i]);
+                plants[i].ShowMutations(plant);
             }
             hud.Bind(State, Plant);
             hud.BindTournament(crops);
-            balanceDirectory = BalanceTables.DirectoryFor(Application.dataPath, Application.isEditor);
-            LoadBalance(balanceDirectory, true);
             FitCamera();
             click = new InputAction("Use plot", InputActionType.Button, "<Pointer>/press");
             click.performed += OnPress;
             click.canceled += OnRelease;
             reload = new InputAction("Reload balance", InputActionType.Button, "<Keyboard>/f5");
-            reload.performed += _ => { if (!hud.InTournament) LoadBalance(balanceDirectory); };
+            reload.performed += _ =>
+            {
+                if (hud.InTournament) return;
+                if (State.CurrentTournament == null) LoadBalance(balanceDirectory);
+                else hud.BalanceStatus("Обновить баланс можно после завершения турнира");
+            };
         }
 
-        public bool LoadBalance(string directory, bool startup = false)
+        Field LoadFarm(BalanceTables tables)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            int Roll(int limit) => Random.Range(0, limit);
+            Field Create()
+            {
+                var field = new Field(beds.Length, Roll);
+                foreach (var type in crops.Values) field.RegisterCrop(type);
+                tables?.Apply(field, now);
+                return field;
+            }
+            Tournament CreateTournament(Field field)
+            {
+                try
+                {
+                    var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName), crops);
+                    return new Tournament(field.SeedStorage, rules, Roll, field.Effects);
+                }
+                catch (InvalidDataException ex)
+                {
+                    // Broken rules are not a damaged save. Do not roll back to an older farm.
+                    throw new IOException(ex.Message, ex);
+                }
+            }
+
+            string path = SavePathOverride ?? Path.Combine(Application.persistentDataPath,
+                Application.isEditor ? "farm-editor.json" : "farm.json");
+            if (path.Length > 0 && tables != null)
+            {
+                save = new FarmSave(path, crops);
+                try
+                {
+                    var loaded = save.Load(Create, CreateTournament, now, System.DateTime.UtcNow);
+                    if (loaded != null)
+                    {
+                        if (save.Recovered) hud.BalanceStatus("Ферма восстановлена из резервной копии", true);
+                        savedFightTime = loaded.CurrentTournament?.Fight?.ElapsedMs ?? 0;
+                        return loaded;
+                    }
+                }
+                catch (System.Exception ex) when (ex is IOException || ex is InvalidDataException ||
+                    ex is System.UnauthorizedAccessException || ex is System.ArgumentException || ex is System.NotSupportedException)
+                {
+                    save = null;
+                    Debug.LogWarning($"Загрузка фермы ({path}) - {ex.Message}", this);
+                    hud.BalanceStatus("Не удалось загрузить ферму. Автосохранение отключено", true);
+                }
+            }
+
+            var fresh = Create();
+            foreach (var entry in startingPlants)
+            {
+                if (!entry.Crop || !crops.TryGetValue(entry.Crop.Id, out var type))
+                    throw new System.InvalidOperationException($"Unknown crop on plot {entry.Plot}.");
+                fresh.PlaceRipe(entry.Plot, new Variety(type));
+            }
+            return fresh;
+        }
+
+        void SaveProgress(bool flush)
+        {
+            if (save == null || State == null) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (!flush && now < retryAfter) return;
+            var run = State.CurrentTournament;
+            int elapsed = run?.Fight?.ElapsedMs ?? 0;
+            if (!State.HasChanges && run?.HasChanges != true && !save.Recovered &&
+                (flush ? elapsed == savedFightTime : elapsed < savedFightTime + 1000)) return;
+            try
+            {
+                save.Write(State, now, System.DateTime.UtcNow);
+                savedFightTime = elapsed;
+                retryAfter = 0;
+            }
+            catch (System.Exception ex) when (ex is IOException || ex is System.UnauthorizedAccessException)
+            {
+                if (retryAfter == 0)
+                {
+                    Debug.LogWarning($"Сохранение фермы - {ex.Message}", this);
+                    if (hud) hud.BalanceStatus("Не удалось сохранить прогресс. Повторим через 5 секунд", true);
+                }
+                retryAfter = now + 5;
+            }
+        }
+
+        void OnApplicationPause(bool paused) { if (paused) SaveProgress(true); }
+        void OnApplicationFocus(bool focused) { if (!focused) SaveProgress(true); }
+        void OnApplicationQuit() => SaveProgress(true);
+
+        BalanceTables ReadBalance(string directory, bool startup)
         {
             try
             {
-                var tables = BalanceTables.Read(directory, crops);
-                tables.Apply(State, Time.realtimeSinceStartupAsDouble);
-                for (int i = 0; i < plants.Length; i++)
-                    if (plants[i]) plants[i].ShowMutations(State.PlantedAt(i));
-                balanceDirectory = directory;
-                if (!startup) hud.BalanceStatus("Баланс обновлён");
-                return true;
+                return BalanceTables.Read(directory, crops);
             }
             catch (InvalidDataException ex)
             {
                 Debug.LogWarning($"Баланс ({directory}) - {ex.Message}", this);
-                hud.BalanceStatus(startup ? $"Резервные настройки\n{ex.Message}" : $"Без изменений\n{ex.Message}", true);
-                return false;
+                hud.BalanceStatus(startup ? $"Резервные настройки. Сохранение отключено\n{ex.Message}" : $"Без изменений\n{ex.Message}", true);
+                return null;
             }
+        }
+
+        public bool LoadBalance(string directory, bool startup = false)
+        {
+            var tables = ReadBalance(directory, startup);
+            if (tables == null) return false;
+            tables.Apply(State, Time.realtimeSinceStartupAsDouble);
+            State.HasChanges = true;
+            hud.Refresh();
+            for (int i = 0; i < plants.Length; i++)
+                if (plants[i]) plants[i].ShowMutations(State.PlantedAt(i));
+            balanceDirectory = directory;
+            if (!startup) hud.BalanceStatus("Баланс обновлён");
+            return true;
         }
 
         void OnEnable()
@@ -92,6 +197,7 @@ namespace Farm
 
         void OnDisable()
         {
+            SaveProgress(true);
             brushDrag = null;
             click.Disable();
             reload.Disable();
@@ -110,6 +216,11 @@ namespace Farm
             if (pendingHarvest != null || pendingPlot >= 0 || hud.BlocksField(position)) return;
             int plot = Pick(position);
             if (plot < 0) return;
+            if (hud.UsingClock)
+            {
+                if (State.TryUseClock(plot, Time.realtimeSinceStartupAsDouble)) hud.CancelTool();
+                return;
+            }
             if (hud.Crossing)
             {
                 if (!hud.CanSelect(plot, Time.realtimeSinceStartupAsDouble)) return;
@@ -149,7 +260,7 @@ namespace Farm
             pendingHarvest = result;
             ClearPlant(first);
             ClearPlant(second);
-            hud.SetCrossing(false);
+            hud.CancelTool();
             hud.Refresh();
         }
 
@@ -162,8 +273,9 @@ namespace Farm
 
         void LateUpdate()
         {
-            // Let the UI finish processing the opening press before exposing the confirm button.
-            if (pendingHarvest != null)
+            SaveProgress(false);
+            // A harvest marker can sit directly under the receipt's confirm button.
+            if (pendingHarvest != null && !click.IsPressed())
             {
                 hud.ShowHarvest(pendingHarvest);
                 pendingHarvest = null;
@@ -201,7 +313,7 @@ namespace Farm
             }
             Vector2 position = pointer != null ? pointer.position.ReadValue() : default;
             int hovered = pointer != null && !hud.BlocksField(position) ? Pick(position) : -1;
-            selection.gameObject.SetActive(hovered >= 0 && (!hud.Crossing || hud.CanSelect(hovered, now)));
+            selection.gameObject.SetActive(hovered >= 0 && hud.CanSelect(hovered, now));
             if (hovered >= 0)
             {
                 selection.position = beds[hovered].position;
@@ -214,7 +326,7 @@ namespace Farm
                 {
                     double progress = State.Progress(i, now);
                     plants[i].Show((float)progress, (float)now + i);
-                    bool dimmed = hud.Crossing && !hud.CanSelect(i, now);
+                    bool dimmed = !hud.CanSelect(i, now);
                     plants[i].SetDimmed(dimmed);
                     if (progress >= 1 && !dimmed) hud.ShowHarvestMarker(i, fieldCamera, plants[i]);
                     else hud.HideHarvestMarker(i);
