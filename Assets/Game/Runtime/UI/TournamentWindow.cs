@@ -10,16 +10,12 @@ using Shape = Farm.GardenGraphic.Shape;
 
 namespace Farm
 {
-    public sealed partial class TournamentWindow : MonoBehaviour
+    public sealed partial class TournamentWindow : GardenWindow
     {
-        static readonly Color32 Cream = Hex(0xFFF2CD), Honey = Hex(0xFFCA47), Ink = Hex(0x53341E),
-            Pine = Hex(0x244D38), Green = Hex(0x8ED14A), Toast = Hex(0xF2D899);
-        static Color32 Hex(int rgb) => new((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
 
         FarmHud hud;
         Field field;
         IReadOnlyDictionary<string,CropType> crops;
-        Font font;
         RectTransform entry, cover, stage, controls, modal;
         int selectedCell = -1;
         RectTransform seedContent;
@@ -34,24 +30,38 @@ namespace Farm
             field = state;
             crops = definitions;
             font = face;
-            entry = ActionButton(transform, "Tournament", "Турнир", 447,46,184,56,Honey, Open);
+            entry = ActionButton(transform, "Tournament", "", 447,46,184,56,Honey, Open);
             entry.anchorMin = entry.anchorMax = new Vector2(.5f,0);
             entry.SetAsFirstSibling();
-            entry.GetChild(0).GetComponent<RectTransform>().anchoredPosition = new Vector2(17,0);
+            var title = entry.GetChild(0).GetComponent<Text>();
+            title.rectTransform.anchoredPosition = new Vector2(17,0);
+            title.rectTransform.sizeDelta = new Vector2(132,48);
+            title.resizeTextMaxSize = title.fontSize = 19;
+            RefreshRating();
             Icon(entry, Shape.Medal,-66,0,45);
+            stockEntry = ActionButton(transform,"BattleStorage","Боевой запас",257,46,178,56,Toast,OpenBattleStorage);
+            stockEntry.anchorMin = stockEntry.anchorMax = new Vector2(.5f,0);
+            stockEntry.SetAsFirstSibling();
         }
 
         public bool Hit(Vector2 position) => entry.gameObject.activeSelf &&
-            RectTransformUtility.RectangleContainsScreenPoint(entry, position);
-        public void ShowEntry(bool visible) => entry.gameObject.SetActive(visible);
+            (RectTransformUtility.RectangleContainsScreenPoint(entry, position) ||
+             RectTransformUtility.RectangleContainsScreenPoint(stockEntry, position));
+        public void ShowEntry(bool visible)
+        {
+            entry.gameObject.SetActive(visible);
+            stockEntry.gameObject.SetActive(visible);
+        }
+
+        void RefreshRating() => entry.GetChild(0).GetComponent<Text>().text = $"Турнир\nРейтинг {field.Rating}";
 
         void Open()
         {
             if (IsOpen) return;
             hud.CancelTool();
-            if (field.CurrentTournament == null && field.Seeds == 0)
+            if (field.CurrentTournament == null && field.BattleStorage.Total == 0)
             {
-                hud.BalanceStatus("Соберите урожай или купите семена");
+                OpenBattleStorage();
                 return;
             }
             try
@@ -60,7 +70,7 @@ namespace Farm
                 if (Run == null)
                 {
                     var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath,FileName), crops);
-                    Run = new Tournament(field.SeedStorage, rules, n => UnityEngine.Random.Range(0,n), field.Effects);
+                    Run = new Tournament(field, rules, n => UnityEngine.Random.Range(0,n));
                     field.SetTournament(Run);
                 }
             }
@@ -71,6 +81,7 @@ namespace Farm
                 return;
             }
             seedContent = null;
+            ownShop = false;
             selectedCell = -1;
             chosen = null;
             cover = Box(transform,"Battle",0,0,0,0,Color.white,0,Shape.Meadow,true);
@@ -99,6 +110,7 @@ namespace Farm
             Run = null;
             Remove(cover);
             cover = stage = controls = modal = null;
+            RefreshRating();
             hud.Refresh();
         }
 
@@ -110,6 +122,7 @@ namespace Farm
 
         void Update()
         {
+            if (StorageOpen) FitStorage();
             if (!IsOpen) return;
             Fit();
             if (Run.Phase == BattlePhase.Fighting)
@@ -128,7 +141,7 @@ namespace Farm
         void PackScreen()
         {
             Remove(controls);
-            var slots = field.SeedStorage.Slots;
+            var slots = field.BattleStorage.Slots;
             const int visible = 4;
             float shift=(visible-Math.Min(visible,slots.Count))*47;
             controls = Box(stage,"Packing",0,0,680,686-2*shift,Cream,32);
@@ -136,7 +149,7 @@ namespace Farm
             Label(controls,"Мешочек семян",-20,285-shift,340,50,33,Ink);
             Box(controls,"Limit",231,284-shift,116,54,Pine,24,Shape.Flat);
             Label(controls,$"{Run.Packed} / {SeedLimit}",231,284-shift,110,48,25,Cream);
-            Label(controls,"Берите до 5 семян. Расходуются только высаженные.",0,226-shift,634,34,21,Ink);
+            Label(controls,"До 5 семян из боевого запаса. Списание при посадке.",0,226-shift,634,34,21,Ink);
             var (items,top)=SeedList(controls,slots.Count,visible,616,94,147-shift);
             for (int i=0;i<slots.Count;i++)
             {
@@ -153,46 +166,17 @@ namespace Farm
                 ActionButton(row,"Plus","+",254,0,53,52,Honey,()=>{ Run.Pack(slot,true); PackScreen(); },
                     count<slot.Count && Run.Packed<SeedLimit);
             }
-            Label(controls,$"Продержитесь {Rounds} раундов. У вас {StartingLives} жизни.\nКаждое поражение отнимает одну жизнь.",0,-202+shift,614,52,19,Pine);
+            Label(controls,$"Ваш рейтинг {Run.StartRating}   ·   {Rounds} раундов   ·   {StartingLives} жизни\nКаждое поражение отнимает одну жизнь.",0,-202+shift,614,52,19,Pine);
             ActionButton(controls,"Cancel","На ферму",-174,-277+shift,238,60,Toast,Close);
             ActionButton(controls,"Enter","К расстановке",118,-277+shift,336,60,Green,NextRound,Run.Packed>0);
         }
 
         (RectTransform parent,float top) SeedList(RectTransform parent,int count,int visible,float width,float step,float firstY)
         {
-            float offset=seedContent ? seedContent.anchoredPosition.y : 0;
-            seedContent=null;
-            if (count<=visible) return (parent,firstY);
-            float height=visible*step;
-            var root=Node(parent,"Scroll",0,firstY-(visible-1)*step/2,width+16,height);
-            var view=Node(root,"Viewport",-8,0,width,height);
-            view.gameObject.AddComponent<Image>().color=Color.clear;
-            view.gameObject.AddComponent<RectMask2D>();
-            seedContent=Node(view,"Content",0,0,width,count*step);
-            seedContent.anchorMin=seedContent.anchorMax=seedContent.pivot=new Vector2(.5f,1);
-            if (chosen!=null)
-            {
-                int index=Run.Bag.ToList().IndexOf(chosen);
-                offset=Mathf.Clamp(offset,(index-visible+1)*step,index*step);
-            }
-            seedContent.anchoredPosition=Vector2.up*Mathf.Clamp(offset,0,(count-visible)*step);
-
-            var track=Box(root,"Track",width/2+3,0,10,height,Toast,5,Shape.Flat,true);
-            var handle=Box(track,"Handle",0,0,0,0,Pine,5,Shape.Flat,true);
-            var bar=track.gameObject.AddComponent<Scrollbar>();
-            bar.navigation=new Navigation {mode=Navigation.Mode.None};
-            bar.targetGraphic=handle.GetComponent<GardenGraphic>();
-            bar.handleRect=handle;
-            bar.direction=Scrollbar.Direction.BottomToTop;
-            var scroll=root.gameObject.AddComponent<ScrollRect>();
-            scroll.viewport=view;
-            scroll.content=seedContent;
-            scroll.verticalScrollbar=bar;
-            scroll.horizontal=false;
-            scroll.movementType=ScrollRect.MovementType.Clamped;
-            scroll.scrollSensitivity=step/6;
-            return (seedContent,(count-1)*step/2);
+            int index=chosen==null ? -1 : Run.Bag.ToList().IndexOf(chosen);
+            return ScrollList(parent,count,visible,width,step,firstY,ref seedContent,index);
         }
+
 
         void NextRound()
         {
@@ -224,7 +208,8 @@ namespace Farm
 
         void ConfirmLeave()
         {
-            var panel = Dialog("Покинуть турнир?","Высаженные семена потрачены.\nПокупки и удобрения исчезнут.");
+            var panel = Dialog("Покинуть турнир?",
+                $"Потраченные семена, покупки и удобрения пропадут.\nРейтинг {Run.StartRating} → {Run.StartRating - Run.SurrenderCost}");
             ActionButton(panel,"Leave","На ферму",-130,-93,225,56,Toast,Close);
             ActionButton(panel,"Stay","Остаться",130,-93,225,56,Green,Dismiss);
         }
@@ -244,11 +229,18 @@ namespace Farm
                 string status = won ? $"Осталось жизней: {Run.Lives}" : $"{loss} Осталось жизней: {Run.Lives}";
                 body = $"{status}\nУдобрения +{Run.RoundIncome}{bonus}\nРастения выросли на один раунд.";
             }
-            else if (Run.WonTournament)
-                body = (won ? "Финальный бой выигран." : "Финальный бой проигран, но вы выжили.") +
-                    $"\nПройдено раундов: {Rounds}. Осталось жизней: {Run.Lives}.";
             else
-                body = $"{loss}\nВ раунде {Run.Round} вы потеряли последнюю жизнь.";
+            {
+                string outcome = Run.WonTournament
+                    ? $"Пройдено раундов {Rounds}   ·   Осталось жизней {Run.Lives}"
+                    : $"Последняя жизнь потеряна в раунде {Run.Round}.";
+                int change = field.Rating - Run.StartRating;
+                body = $"{outcome}\nРейтинг {field.Rating} ({change:+0;-0;0})";
+                // A result saved before ratings existed has no points to break down.
+                if (change == Run.RoundPoints + Run.OpponentBonus + Run.LifeBonus)
+                    body += $"\nРаунд {Run.RoundPoints:+0;-0;0}   ·   Соперники {Run.OpponentBonus:+0;-0;0}   ·   Жизни {Run.LifeBonus:+0;-0;0}";
+                else if (field.Rating == 0) body += "\nРейтинг не опускается ниже нуля.";
+            }
             var panel = Dialog(title,body);
             Icon(panel,won || Run.WonTournament ? Shape.Medal : Shape.Sun,0,157,86);
             if (Run.CanAdvance)
@@ -259,11 +251,11 @@ namespace Farm
         static string MutationLabel(Variety plant, string fallback) => plant.Mutations.Count switch
         {
             0 => fallback,
-            <= 2 => plant.MutationNames,
+            1 => plant.MutationNames,
             _ => $"Мутаций: {plant.Mutations.Count}"
         };
 
-        static string Stats(Variety plant, bool details = false)
+        static string Stats(Variety plant, bool details = false, long? intervalMs = null)
         {
             var s = plant.Battle;
             var a = s.Ability;
@@ -281,7 +273,7 @@ namespace Farm
             };
             if (s.Poison > 0) action += $" · яд +{s.Poison}";
             if (s.LifeSteal > 0) action += $" · лечение {s.LifeSteal}%";
-            string timing = a.Passive ? "" : $"Раз в {s.IntervalMs/1000f:0.###} с · ";
+            string timing = a.Passive ? "" : $"Раз в {(intervalMs ?? s.IntervalMs)/1000.0:0.###} с · ";
             bool separate = details || s.Poison > 0 || s.LifeSteal > 0 || plant.FertilizerPerRound > 0;
             string growth = s.Growth==0 ? "Сразу" : $"Рост {s.Growth} р.";
             string bonus = plant.FertilizerPerRound > 0
@@ -289,90 +281,5 @@ namespace Farm
             return action + (separate ? "\n" : " · ") + timing + growth + bonus;
         }
 
-        static void Remove(RectTransform rect)
-        {
-            if (!rect) return;
-            rect.gameObject.SetActive(false);
-            Destroy(rect.gameObject);
-        }
-
-        static RectTransform Node(Transform parent,string name,float x,float y,float width,float height)
-        {
-            var rect = (RectTransform)new GameObject(name,typeof(RectTransform)).transform;
-            rect.SetParent(parent,false);
-            rect.anchoredPosition = new Vector2(x,y);
-            rect.sizeDelta = new Vector2(width,height);
-            return rect;
-        }
-
-        static RectTransform Box(Transform parent,string name,float x,float y,float w,float h,Color32 tint,
-            float radius=18,Shape shape=Shape.Panel,bool hit=false)
-        {
-            var rect = Node(parent,name,x,y,w,h);
-            var art = rect.gameObject.AddComponent<GardenGraphic>();
-            art.shape=shape;
-            art.color=tint;
-            art.radius=radius;
-            art.raycastTarget=hit;
-            return rect;
-        }
-
-        static RectTransform Icon(Transform parent,Shape shape,float x,float y,float size) =>
-            Box(parent,shape.ToString(),x,y,size,size,Color.white,0,shape);
-
-        static RectTransform Produce(Transform parent,Variety plant,float x,float y,float size) =>
-            Produce(parent,plant.Crop,x,y,size,plant.IsGolden);
-
-        static RectTransform Produce(Transform parent,CropType crop,float x,float y,float size,bool golden=false)
-        {
-            if (crop.Art == null)
-            {
-                var icon = Icon(parent,crop.Icon==ProduceIcon.Cabbage ? Shape.Cabbage : Shape.Carrot,x,y,size);
-                icon.GetComponent<GardenGraphic>().golden = golden;
-                return icon;
-            }
-            var rect = Node(parent, crop.Icon.ToString(), x, y, size, size);
-            var image = rect.gameObject.AddComponent<RawImage>();
-            image.texture = crop.Art.poses;
-            image.uvRect = CropArt.Frame(golden ? CropArt.Gold : 0);
-            image.raycastTarget = false;
-            return rect;
-        }
-
-        Text Label(Transform parent,string value,float x,float y,float w,float h,int size,Color32 tint,
-            TextAnchor align=TextAnchor.MiddleCenter)
-        {
-            var node = Node(parent,"Label",x,y,w,h);
-            node.gameObject.AddComponent<CanvasRenderer>();
-            var label = node.gameObject.AddComponent<Text>();
-            label.raycastTarget=false;
-            label.font=font;
-            label.fontStyle=FontStyle.Bold;
-            label.resizeTextForBestFit=true;
-            label.resizeTextMinSize=11;
-            label.resizeTextMaxSize=label.fontSize=size;
-            label.alignment=align;
-            label.color=tint;
-            label.text=value;
-            return label;
-        }
-
-        static void Listen(RectTransform rect,Action onClick)
-        {
-            var button = rect.gameObject.AddComponent<Button>();
-            button.navigation = new Navigation {mode=Navigation.Mode.None};
-            button.targetGraphic = rect.GetComponent<GardenGraphic>();
-            button.onClick.AddListener(()=>onClick());
-        }
-
-        RectTransform ActionButton(Transform parent,string name,string text,float x,float y,float w,float h,
-            Color32 tint,Action action,bool enabled=true)
-        {
-            var rect=Box(parent,name,x,y,w,h,enabled ? tint : Hex(0xD6C6A7),Mathf.Min(28,h/2),Shape.Panel,true);
-            Listen(rect,action);
-            rect.GetComponent<Button>().interactable=enabled;
-            Label(rect,text,0,1,w-14,h-8,h>55 ? 23 : 19,Ink);
-            return rect;
-        }
     }
 }

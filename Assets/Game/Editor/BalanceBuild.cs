@@ -16,7 +16,7 @@ namespace Farm.Editor
                 .ToDictionary(crop => crop.Id, crop => crop.CreateType());
             try
             {
-                var tables = BalanceTables.Read(directory, crops);
+                var tables = BalanceTables.Read(directory, crops, Application.streamingAssetsPath);
                 tables.ApplyDefinitions();
                 TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName), crops);
             }

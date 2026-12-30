@@ -1,19 +1,25 @@
 # Изменения применятся при следующем входе в турнир.
-# Цена семени в удобрениях. ID берутся из таблицы растений.
-price carrot 2
-price cabbage 2
-price radish 4
-price tomato 2
-price cucumber 5
-price pumpkin 2
-price corn 2
-price pea 2
-price strawberry 2
-price raspberry 2
-price watermelon 2
-price grape 2
-price hot_pepper 6
-price sweet_pepper 3
+# Число предложений на каждой вкладке по раундам 2-10 (от 1 до 6).
+slots 4 4 5 5 5 6 6 6 6
+
+# Цены последовательных обновлений за раунд. Последняя действует до конца раунда.
+rerolls 1 2 3 4
+
+# Порядок растений при розыгрыше предложений. Обе цены задаются в Растения.md.
+offer carrot
+offer cabbage
+offer radish
+offer tomato
+offer cucumber
+offer pumpkin
+offer corn
+offer pea
+offer strawberry
+offer raspberry
+offer watermelon
+offer grape
+offer hot_pepper
+offer sweet_pepper
 
 # round НОМЕР и четыре строки сверху вниз. Точка = пустая клетка.
 # ID:возраст+мутация. Возраст по умолчанию 0. Примеры: cabbage:1, pea+toxicity.

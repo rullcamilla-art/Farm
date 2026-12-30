@@ -32,10 +32,12 @@ namespace Farm
 
         int BrushIndex => field.Crops.Count;
         int ClockIndex => BrushIndex + 1;
+        int ComposterIndex => ClockIndex + 1;
 
         public void Open() => Show(field.Harvest == 0 || field.CanBuyClock || field.CanBuyBrush || field.Crops.Any(field.CanBuySeed));
         public void OpenBrush() => Show(true, true);
         public void OpenClock() => ShowCatalog(true, ClockIndex);
+        public void OpenComposter() => ShowCatalog(true, ComposterIndex);
 
         public void Show(bool purchase, bool brush = false) => ShowCatalog(purchase, brush ? BrushIndex : 0);
 
@@ -69,7 +71,7 @@ namespace Farm
                 if (previous != null) selected = Array.IndexOf(products, previous);
             }
             var fruits = field.FruitStorage.Slots;
-            int count = buying ? ClockIndex + 1 : fruits.Count;
+            int count = buying ? ComposterIndex + (field.Composter.Rules == null ? 0 : 1) : fruits.Count;
             empty.gameObject.SetActive(count == 0);
             details.gameObject.SetActive(count > 0);
             details.SetMode(buying, group);
@@ -86,6 +88,13 @@ namespace Farm
                 }
                 list[i].AmountLayout(false);
                 if (!buying) list[i].Show(fruits[i], false);
+                else if (i == ComposterIndex)
+                {
+                    var c = field.Composter;
+                    string status = c.Next == null ? "Макс." : c.Next.Unlock > field.Level ? $"Ур. {c.Next.Unlock}" :
+                        c.Level == 0 ? "" : $"Ур. {c.Level} → {c.Level + 1}";
+                    list[i].ShowConsumable("Компостер", Badge.Kind.Composter, status);
+                }
                 else if (i == ClockIndex) list[i].ShowConsumable("Часы", Badge.Kind.Clock);
                 else if (i == BrushIndex) list[i].ShowConsumable("Кисточка", Badge.Kind.Brush);
                 else list[i].ShowProduct(products[i], field.Level);
@@ -143,7 +152,19 @@ namespace Farm
                 return;
             }
             long price;
-            if (index == ClockIndex)
+            if (index == ComposterIndex)
+            {
+                var c = field.Composter;
+                details.ShowComposter(field);
+                if (c.Next == null) return;
+                if (field.Level < c.Next.Unlock)
+                {
+                    message.text = $"Нужен уровень фермы {c.Next.Unlock}. Собирайте урожай, чтобы получить опыт.";
+                    return;
+                }
+                price = c.Next.Price;
+            }
+            else if (index == ClockIndex)
             {
                 details.ShowClock(field);
                 price = Field.ClockPrice;
@@ -183,13 +204,16 @@ namespace Farm
             }
             bool brush = buying && selected == BrushIndex;
             bool clock = buying && selected == ClockIndex;
+            bool composter = buying && selected == ComposterIndex;
             long before = field.Coins;
             bool success = !buying ? field.TrySellFruit(field.FruitStorage.Slots[selected]) :
-                clock ? field.TryBuyClock() : brush ? field.TryBuyBrush() : field.TryBuySeed(products[selected]);
+                composter ? field.TryBuyComposter() : clock ? field.TryBuyClock() :
+                brush ? field.TryBuyBrush() : field.TryBuySeed(products[selected]);
             refreshHud();
             Refresh();
             if (!success) return;
             message.text = !buying ? $"Плод продан  •  +{field.Coins - before}" :
+                composter ? $"Компостер на ферме  ·  Ур. {field.Composter.Level}  ·  -{before - field.Coins}" :
                 clock ? $"Куплены часы  •  -{Field.ClockPrice}" :
                 brush ? $"Куплена кисточка  •  -{Field.BrushPrice}" : $"Куплено семя  •  -{before - field.Coins}";
         }

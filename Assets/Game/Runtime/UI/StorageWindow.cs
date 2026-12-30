@@ -135,16 +135,8 @@ namespace Farm
             mutations.text = variety.Mutations.Count == 0 ? "Нет" : variety.MutationNames;
             if (isSeed)
             {
-                int available = field.Available(selected);
-                confirm.interactable = available > 0;
-                confirmLabel.text = available == 0 ? "В мешочке турнира" : plantLabel;
-                if (available < selected.Count)
-                {
-                    caption.resizeTextMaxSize = caption.fontSize;
-                    caption.resizeTextMinSize = 12;
-                    caption.resizeTextForBestFit = true;
-                    caption.text += $" · доступно {available} из {selected.Count}";
-                }
+                confirm.interactable = field.Available(selected) > 0;
+                confirmLabel.text = plantLabel;
                 growth.text = FarmHud.FormatGrowthTime(crop.GrowthSeconds);
                 fruits.text = variety.FruitYield.ToString();
                 seeds.text = variety.SeedYield.ToString();

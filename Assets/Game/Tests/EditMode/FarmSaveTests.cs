@@ -24,8 +24,10 @@ namespace Farm.Tests
             crops = new Dictionary<string, CropType>
             {
                 ["root"] = new("A", 10, 2, 1, 0, mutationPool: pool, fruitPrice: 40,
-                    battle: new AttackStats(50, 1000, 0, new Ability(BattleAction.Ignite, 2), poison: 3)),
-                ["leaf"] = new("A", 20, 1, 1, 0, battle: new AttackStats(1, 500, 0, new Ability(BattleAction.Armor, 4)))
+                    battle: new AttackStats(50, 1000, 0, new Ability(BattleAction.Ignite, 2), poison: 3),
+                    battleBuyPrice: 7, battleSellPrice: 5),
+                ["leaf"] = new("A", 20, 1, 1, 0, battle: new AttackStats(1, 500, 0, new Ability(BattleAction.Armor, 4)),
+                    battleBuyPrice: 3)
             };
             save = new FarmSave(path, crops);
         }
@@ -42,15 +44,171 @@ namespace Farm.Tests
             return field;
         }
 
-        Tournament CreateTournament(Field field)
+        Tournament CreateTournament(Field field) => CreateTournament(field, _ => 0);
+
+        Tournament CreateTournament(Field field, Func<int,int> roll)
         {
             string file = Path.Combine(directory, "rules.txt");
-            File.WriteAllText(file, "price root 2\nprice leaf 3\n" + string.Concat(Enumerable.Range(1, TournamentRules.Rounds).Select(
+            File.WriteAllText(file, "slots 4 4 5 5 5 6 6 6 6\nrerolls 1 2 3 4\noffer root\noffer leaf\n" + string.Concat(Enumerable.Range(1, TournamentRules.Rounds).Select(
                 round => $"round {round}\nleaf . . .\n. . . .\n. . . .\n. . . .\n")));
-            return new Tournament(field.SeedStorage, TournamentRules.Read(file, crops), _ => 0, field.Effects);
+            return new Tournament(field, TournamentRules.Read(file, crops), roll);
         }
 
         Field Load(double offline = 0) => save.Load(Create, CreateTournament, 1, utc.AddSeconds(offline));
+
+        Tournament Enter(Field field, string crop = "root")
+        {
+            field.BattleStorage.Add(new Variety(crops[crop]), 1);
+            var run = CreateTournament(field);
+            field.SetTournament(run);
+            Assert.IsTrue(run.Pack(field.BattleStorage.Slots[0], true));
+            Assert.IsTrue(run.NextRound());
+            Assert.IsTrue(run.Plant(run.Bag[0], 4));
+            return run;
+        }
+
+        [Test]
+        public void OtherProfilesReplayTheExactFormationOncePerTournamentAcrossRestarts()
+        {
+            var author = Create();
+            author.BattleStorage.Add(new Variety(crops["root"], Mutation.GoldRush), 1);
+            var run = Enter(author);
+            Assert.IsEmpty(author.Profile.boards);
+            Assert.IsTrue(run.StartFight());
+            Assert.IsFalse(run.StartFight());
+            run.AdvanceTo(60000);
+            Assert.IsTrue(run.NextRound());
+            run.Move(4, 7);
+            run.StartFight();
+            Assert.AreEqual(2, author.Profile.boards.Count);
+            Assert.AreEqual(author.Profile.boards[0].runId, author.Profile.boards[1].runId);
+            var alternate = FarmSave.ProfileName(new[]{"-farmProfile","2"}, false);
+            Assert.AreEqual("farm-2.json", alternate);
+            new FarmSave(Path.Combine(directory, alternate), crops).Write(author, 0, utc);
+
+            var field = Create();
+            field.Opponents = save.ReadOpponents();
+            run = Enter(field);
+            Assert.AreEqual(author.Profile.id, run.OpponentId);
+            Assert.IsTrue(run.Enemy[4].Variety.IsGolden);
+            Assert.IsNull(run.Enemy[7]);
+            save.Write(field, 0, utc);
+            var loaded = Load();
+            loaded.Opponents = save.ReadOpponents();
+            Assert.AreEqual(1, loaded.Opponents.Count);
+            run = loaded.CurrentTournament;
+            Assert.AreEqual(author.Profile.id, run.OpponentId);
+            Assert.IsTrue(run.Enemy[4].Variety.IsGolden);
+            CollectionAssert.AreEqual(new[]{author.Profile.id}, loaded.Profile.recent);
+            run.StartFight();
+            run.AdvanceTo(60000);
+            Assert.IsTrue(run.NextRound());
+            Assert.IsFalse(run.HasPlayerOpponent);
+            Assert.AreSame(crops["leaf"], run.Enemy[0].Crop);
+            Assert.AreEqual(1000, loaded.Rating);
+        }
+
+        [Test]
+        public void SelectionRejectsInvalidBoardsSelfAndWrongRoundAndPrefersClosestBand()
+        {
+            var field = Create();
+            var own = Enter(field);
+            own.StartFight();
+            var snapshot = field.Profile.boards.Single();
+            TournamentProfile Candidate(int rating, int round = 1, int balance = 1)
+            {
+                var copy = snapshot;
+                copy.rating = rating;
+                copy.round = round;
+                copy.balance = balance;
+                return new TournamentProfile { boards = { copy } };
+            }
+            var broken = Candidate(1000);
+            var invalid = snapshot;
+            invalid.beds = new[]{snapshot.beds[0],snapshot.beds[0]};
+            broken.boards[0] = invalid;
+            var nearest = Candidate(900);
+            var far = Candidate(1300);
+            field.Opponents = new[]{field.Profile,broken,Candidate(1000,2),Candidate(1000,1,2),Candidate(1301),far,nearest};
+            var run = Enter(field);
+            Assert.AreEqual(nearest.id, run.OpponentId);
+            Assert.AreEqual(900, run.OpponentRating);
+            nearest.boards.Clear();
+            Assert.AreEqual(far.id, Enter(field).OpponentId);
+            far.boards.Clear();
+            Assert.IsFalse(Enter(field).HasPlayerOpponent);
+        }
+
+        [Test]
+        public void RecentAuthorHasOneTicketEvenWithFiveBoardsAndNewAuthorHasFour()
+        {
+            var recent = Create();
+            for (int i = 0; i < 5; i++) Enter(recent).StartFight();
+            var other = Create();
+            Enter(other).StartFight();
+            var field = Create();
+            field.Opponents = new[]{recent.Profile, other.Profile};
+            field.Profile.Remember(recent.Profile.id);
+            field.BattleStorage.Add(new Variety(crops["root"]),1);
+            var limits = new List<int>();
+            var run = CreateTournament(field, n => { limits.Add(n); return n == 5 ? 1 : 0; });
+            run.Pack(field.BattleStorage.Slots.Single(),true);
+            run.NextRound();
+            Assert.AreEqual(other.Profile.id, run.OpponentId);
+            CollectionAssert.AreEqual(new[]{5,1},limits);
+        }
+
+        [Test]
+        public void ArchiveAndRecentHistoryStayBounded()
+        {
+            var field = Create();
+            for (int i = 0; i < 7; i++)
+            {
+                var run = Enter(field);
+                run.Move(4, i+5);
+                run.StartFight();
+            }
+            CollectionAssert.AreEqual(new[]{7,8,9,10,11}, field.Profile.boards.Select(s => s.beds[0].cell));
+            for (int i = 0; i < 32; i++) field.Profile.Remember(i.ToString());
+            Assert.AreEqual(30, field.Profile.recent.Count);
+            Assert.AreEqual("2", field.Profile.recent[0]);
+        }
+
+        [Test]
+        public void PackingIsFreeSurrenderIsChargedOnceAndRatingCannotGoNegative()
+        {
+            var field = Create();
+            Assert.IsTrue(CreateTournament(field).Finish());
+            Assert.AreEqual(1000,field.Rating);
+            var run = Enter(field);
+            Assert.IsTrue(run.Finish());
+            Assert.IsFalse(run.Finish());
+            Assert.AreEqual(980,field.Rating);
+            field.Profile.rating = 3;
+            run = Enter(field);
+            Assert.AreEqual(3,run.SurrenderCost);
+            run.Finish();
+            Assert.Zero(field.Rating);
+            field.SetTournament(null);
+            save.Write(field, 0, utc);
+            Assert.Zero(Load().Rating);
+        }
+
+        [Test]
+        public void VersionFourKeepsCurrentOpponentAndStartsWithFreshRating()
+        {
+            var field = Create();
+            var run = Enter(field);
+            run.StartFight();
+            save.Write(field, 0, utc);
+            File.WriteAllText(path, File.ReadAllText(path).Replace("\"version\":5", "\"version\":4")
+                .Replace("\"profile\":", "\"unused\":"));
+            field = Load();
+            Assert.AreEqual(1000, field.Rating);
+            Assert.IsEmpty(field.Profile.boards);
+            Assert.AreEqual(BattlePhase.Fighting, field.CurrentTournament.Phase);
+            Assert.AreSame(crops["leaf"], field.CurrentTournament.Enemy[0].Crop);
+        }
 
         [Test]
         public void ClockAdvanceAndOfflineGrowthBothCountAfterReload()
@@ -161,10 +319,10 @@ namespace Farm.Tests
         public void DefeatInOldSaveAndReloadedResultsCostOneLifeEach()
         {
             var field = Create();
-            field.SeedStorage.Add(new Variety(crops["leaf"]), 1);
+            field.BattleStorage.Add(new Variety(crops["leaf"]), 1);
             var run = CreateTournament(field);
             field.SetTournament(run);
-            Assert.IsTrue(run.Pack(field.SeedStorage.Slots[0], true));
+            Assert.IsTrue(run.Pack(field.BattleStorage.Slots[0], true));
             for (int lives = 2; lives >= 0; lives--)
             {
                 Assert.IsTrue(run.NextRound());
@@ -175,7 +333,8 @@ namespace Farm.Tests
                 Assert.Zero(run.Fight.PlayerHp);
                 save.Write(field, 1, utc);
                 if (lives == 2)
-                    File.WriteAllText(path, File.ReadAllText(path).Replace("\"version\":2", "\"version\":1")
+                    File.WriteAllText(path, File.ReadAllText(path).Replace("\"version\":5", "\"version\":1")
+                        .Replace("\"shop\":[]", "\"shop\":[\"\",\"\",\"\",\"\",\"\"]")
                         .Replace("\"lives\":2,", ""));
                 field = Load();
                 run = field.CurrentTournament;
@@ -184,6 +343,9 @@ namespace Farm.Tests
             }
             Assert.IsFalse(run.NextRound());
             Assert.IsFalse(run.WonTournament);
+            Assert.AreEqual(992, field.Rating);
+            Assert.IsTrue(run.Finish());
+            Assert.AreEqual(992, field.Rating);
         }
 
         [TestCase(0, true)]
@@ -192,11 +354,11 @@ namespace Farm.Tests
         public void LastRoundDefeatDependsOnRemainingLives(int earlyLosses, bool won)
         {
             var field = Create();
-            field.SeedStorage.Add(new Variety(crops["leaf"]), 1);
-            field.SeedStorage.Add(new Variety(crops["root"]), 1);
+            field.BattleStorage.Add(new Variety(crops["leaf"]), 1);
+            field.BattleStorage.Add(new Variety(crops["root"]), 1);
             var run = CreateTournament(field);
             field.SetTournament(run);
-            foreach (var slot in field.SeedStorage.Slots) Assert.IsTrue(run.Pack(slot, true));
+            foreach (var slot in field.BattleStorage.Slots) Assert.IsTrue(run.Pack(slot, true));
             for (int i = 1; i <= 10; i++)
             {
                 Assert.IsTrue(run.NextRound());
@@ -208,11 +370,129 @@ namespace Farm.Tests
                 Assert.AreEqual(i > earlyLosses && i < 10, run.Fight.Won);
             }
             save.Write(field, 1, utc);
-            run = Load().CurrentTournament;
+            field = Load();
+            run = field.CurrentTournament;
             Assert.AreEqual(2 - earlyLosses, run.Lives);
             Assert.AreEqual(won, run.WonTournament);
+            Assert.AreEqual(1030 - 5 * earlyLosses, field.Rating);
+            Assert.AreEqual(1000, run.StartRating);
+            Assert.AreEqual(10, field.Profile.boards.Count);
+            Assert.IsTrue(field.Profile.boards.All(s => s.rating == 1000));
             Assert.Zero(run.RoundIncome);
             Assert.IsFalse(run.NextRound());
+            Assert.IsTrue(run.Finish());
+            Assert.AreEqual(1030 - 5 * earlyLosses, field.Rating);
+        }
+
+        [TestCase(4, 1150, 1002)]
+        [TestCase(5, 1100, 1004)]
+        [TestCase(5, 1000, 1000)]
+        [TestCase(5, 900, 996)]
+        [TestCase(6, 1000, 1004)]
+        [TestCase(6, 800, 998)]
+        [TestCase(7, 800, 1002)]
+        public void RatingBreakEvenRoundDependsOnOpponentsEvenAfterReload(int last, int rating, int expected)
+        {
+            var authors = new List<TournamentProfile>();
+            for (int i = 1; i <= last; i++)
+            {
+                var author = Create();
+                author.Profile.rating = rating;
+                var other = Enter(author,"leaf");
+                other.StartFight();
+                var snapshot = author.Profile.boards.Single();
+                snapshot.round = i;
+                author.Profile.boards[0] = snapshot;
+                authors.Add(author.Profile);
+            }
+            var field = Create();
+            field.Opponents = authors;
+            var run = Enter(field);
+            field.BattleStorage.Add(new Variety(crops["leaf"]), 1);
+            for (int i = 1; i <= last; i++)
+            {
+                if (i > 1) Assert.IsTrue(run.NextRound());
+                if (i == last - 2)
+                {
+                    Assert.IsTrue(run.Sell(4));
+                    Assert.IsTrue(run.Buy(0, true));
+                    Assert.IsTrue(run.Plant(run.Bag[0],4));
+                }
+                Assert.AreEqual(rating, run.OpponentRating);
+                Assert.AreEqual(1000, field.Rating);
+                run.StartFight();
+                run.AdvanceTo(60000);
+                if (i == last - 1)
+                {
+                    save.Write(field,0,utc);
+                    field = Load();
+                    field.Opponents = authors;
+                    run = field.CurrentTournament;
+                }
+            }
+            Assert.AreEqual(0,run.Lives);
+            Assert.AreEqual(expected,field.Rating);
+            Assert.IsTrue(authors.All(a => a.rating == rating));
+        }
+
+        [Test]
+        public void LegacyBagMovesOnlyItsReservedSeedsToBattleStorage()
+        {
+            var field = Create();
+            var variety = new Variety(crops["root"], Mutation.Fertility);
+            field.SeedStorage.Add(variety, 3);
+            field.BattleStorage.Add(variety, 1);
+            var run = CreateTournament(field);
+            field.SetTournament(run);
+            run.Pack(field.BattleStorage.Slots[0], true);
+            save.Write(field, 0, utc);
+            var json = File.ReadAllText(path).Replace("\"version\":5", "\"version\":2")
+                .Replace("\"battleSeeds\"", "\"unused\"")
+                .Replace("\"shop\":[]", "\"shop\":[\"\",\"\",\"\",\"\",\"\"]");
+            File.WriteAllText(path, json);
+            var loaded = Load();
+            Assert.AreEqual(2, loaded.Seeds);
+            Assert.AreEqual(1, loaded.BattleStorage.Total);
+            Assert.AreEqual(0, loaded.Available(loaded.BattleStorage.Slots.Single()));
+            Assert.IsTrue(loaded.CurrentTournament.Bag.Single().Variety.Matches(variety));
+        }
+
+        [Test]
+        public void PersonalOffersPurchasesAndFreezesSurviveReload()
+        {
+            var field = Create();
+            var variety = new Variety(crops["root"], Mutation.Fertility);
+            field.BattleStorage.Add(variety, 4);
+            var run = CreateTournament(field);
+            field.SetTournament(run);
+            run.Pack(field.BattleStorage.Slots[0], true);
+            run.NextRound();
+            run.Plant(run.Bag[0], 0);
+            run.StartFight();
+            run.AdvanceTo(50000);
+            run.NextRound();
+            Assert.IsTrue(run.Reroll());
+            Assert.IsTrue(run.Buy(1, true));
+            Assert.IsTrue(run.ToggleFreeze(true));
+            save.Write(field, 1, utc);
+            field = Load();
+            run = field.CurrentTournament;
+            Assert.AreEqual(2, run.RerollPrice);
+            Assert.AreEqual(2, run.Funds);
+            Assert.AreEqual(2, field.BattleStorage.Total);
+            Assert.IsTrue(run.PersonalFrozen);
+            Assert.IsFalse(run.Frozen);
+            Assert.IsNull(run.PersonalShop[1]);
+            Assert.AreSame(field.BattleStorage.Slots.Single(),run.PersonalShop[2]);
+            Assert.IsTrue(run.Bag.Single().Variety.Matches(variety));
+            Assert.IsTrue(run.Plant(run.Bag[0], 1));
+            Assert.AreEqual(2, field.BattleStorage.Total);
+            run.StartFight();
+            run.AdvanceTo(50000);
+            Assert.IsTrue(run.NextRound());
+            Assert.IsFalse(run.PersonalFrozen);
+            Assert.IsNull(run.PersonalShop[1]);
+            Assert.AreSame(field.BattleStorage.Slots.Single(),run.PersonalShop[2]);
         }
 
         [Test]
@@ -220,15 +500,17 @@ namespace Farm.Tests
         {
             var field = Create();
             field.SeedStorage.Add(new Variety(crops["root"]), 3);
+            Assert.IsTrue(field.TransferSeeds(field.SeedStorage.Slots[0], 2, true));
             var run = CreateTournament(field);
             field.SetTournament(run);
-            for (int i = 0; i < 2; i++) Assert.IsTrue(run.Pack(field.SeedStorage.Slots[0], true));
+            for (int i = 0; i < 2; i++) Assert.IsTrue(run.Pack(field.BattleStorage.Slots[0], true));
             save.Write(field, 0, utc);
             field = Load();
             run = field.CurrentTournament;
-            Assert.AreEqual(2, run.Selected(field.SeedStorage.Slots[0]));
+            Assert.AreEqual(2, run.Selected(field.BattleStorage.Slots[0]));
+            Assert.IsFalse(field.TransferSeeds(field.BattleStorage.Slots[0], 1, false));
             Assert.IsTrue(field.TryPlant(0, field.SeedStorage.Slots[0], 1));
-            Assert.IsFalse(field.TryPlant(1, field.SeedStorage.Slots[0], 1));
+            Assert.IsFalse(field.TryPlant(1, field.BattleStorage.Slots[0], 1));
             Assert.IsTrue(run.NextRound());
             Assert.IsTrue(run.Plant(run.Bag[0], 3));
             Assert.IsTrue(run.StartFight());
@@ -259,14 +541,17 @@ namespace Farm.Tests
             field = Load();
             run = field.CurrentTournament;
             Assert.IsTrue(run.Shopping);
-            Assert.AreEqual(8, run.Funds);
+            Assert.AreEqual(3, run.Funds);
+            Assert.IsFalse(run.Buy(1));
             Assert.IsNull(run.Shop[0]);
             Assert.AreSame(crops["root"], run.Shop[1]);
             Assert.AreEqual(2, run.Packed);
             Assert.IsTrue(run.Plant(run.Bag[0], 0));
-            Assert.AreEqual(1, field.Seeds);
+            Assert.AreEqual(1, field.BattleStorage.Total);
             Assert.IsTrue(run.Plant(run.Bag[0], 1));
-            Assert.AreEqual(0, field.Seeds);
+            Assert.AreEqual(0, field.BattleStorage.Total);
+            Assert.IsTrue(run.Sell(1));
+            Assert.AreEqual(8, run.Funds);
         }
     }
 }

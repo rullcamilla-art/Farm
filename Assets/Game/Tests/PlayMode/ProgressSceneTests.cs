@@ -47,6 +47,38 @@ namespace Farm.Tests
         }
 
         [UnityTest]
+        public IEnumerator SecondFarmSeesTheFirstPlayersBoardAndRating()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var first = Object.FindAnyObjectByType<FarmController>();
+            var id = first.State.Profile.id;
+            first.State.BattleStorage.Add(first.State.PlantedAt(9), 1);
+            Press("FarmHUD/Tournament");
+            Press(Stage + "Packing/Seed0/Plus");
+            yield return null;
+            Press(Stage + "Packing/Enter");
+            Press(Stage + "Arena/Player/Bed12");
+            yield return null;
+            Press(Stage + "Planning/Fight");
+            yield return null;
+            first.enabled = false;
+            FarmController.SavePathOverride = Path.Combine(directory,"farm-2.json");
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var second = Object.FindAnyObjectByType<FarmController>().State;
+            Assert.AreNotEqual(id, second.Profile.id);
+            second.BattleStorage.Add(second.PlantedAt(9), 1);
+            Press("FarmHUD/Tournament");
+            Press(Stage + "Packing/Seed0/Plus");
+            yield return null;
+            Press(Stage + "Packing/Enter");
+            Assert.AreEqual(id, second.CurrentTournament.OpponentId);
+            Assert.IsNotNull(second.CurrentTournament.Enemy[12]);
+            Assert.AreEqual("Игрок 1000", GameObject.Find(Stage + "Arena/Health1/Label").GetComponent<Text>().text);
+        }
+
+        [UnityTest]
         public IEnumerator RestartShowsFarmThenResumesCombatEvenWithNoSeeds()
         {
             yield return SceneManager.LoadSceneAsync("Farm");
@@ -57,6 +89,7 @@ namespace Farm.Tests
             field.SeedStorage.Add(new Variety(crop, Mutation.GoldRush), 2);
             Object.FindAnyObjectByType<FarmHud>().ChooseSeed(0);
             Press("FarmHUD/Storage/Panel/Plant");
+            Assert.IsTrue(field.TransferSeeds(field.SeedStorage.Slots[0],1,true));
             Press("FarmHUD/Tournament");
             Press(Stage + "Packing/Seed0/Plus");
             yield return null;
@@ -125,7 +158,7 @@ namespace Farm.Tests
             yield return SceneManager.LoadSceneAsync("Farm");
             yield return null;
             var field = Object.FindAnyObjectByType<FarmController>().State;
-            field.SeedStorage.Add(field.PlantedAt(9), 1);
+            field.BattleStorage.Add(field.PlantedAt(9), 1);
             Press("FarmHUD/Tournament");
             Press(Stage + "Packing/Seed0/Plus");
             yield return null;
@@ -134,8 +167,8 @@ namespace Farm.Tests
             yield return SceneManager.LoadSceneAsync("Farm");
             yield return null;
             var hud = Object.FindAnyObjectByType<FarmHud>();
-            hud.ChooseSeed(0);
-            var button = GameObject.Find("FarmHUD/Storage/Panel/Plant").GetComponent<Button>();
+            Press("FarmHUD/BattleStorage");
+            var button = GameObject.Find("FarmHUD/Transfer/Panel/Battle/Seed0/One").GetComponent<Button>();
             Assert.IsFalse(button.interactable);
             hud.CloseStorage();
             Press("FarmHUD/Tournament");
@@ -146,7 +179,9 @@ namespace Farm.Tests
             yield return null;
             field = Object.FindAnyObjectByType<FarmController>().State;
             Assert.IsNull(field.CurrentTournament);
-            Assert.AreEqual(1, field.Available(field.SeedStorage.Slots[0]));
+            Assert.AreEqual(980, field.Rating);
+            StringAssert.Contains("Рейтинг 980",GameObject.Find("FarmHUD/Tournament/Label").GetComponent<Text>().text);
+            Assert.AreEqual(1, field.Available(field.BattleStorage.Slots[0]));
         }
     }
 }

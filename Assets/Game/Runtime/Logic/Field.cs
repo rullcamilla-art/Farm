@@ -30,7 +30,9 @@ namespace Farm
 
     public sealed class Field
     {
-        readonly (Variety variety, double start)[] plots;
+        readonly (Variety variety, double start, CompostKind compost)[] plots;
+        internal Composter Composter { get; }
+        internal CompostKind CompostAt(int plot) => plots[plot].compost;
         readonly Func<int, int> roll;
         readonly List<CropType> crops = new();
         public IReadOnlyList<CropType> Crops => crops;
@@ -43,6 +45,7 @@ namespace Farm
         public (PeriodicStats burn, PeriodicStats poison) Effects { get; internal set; }
 
         public Storage SeedStorage { get; } = new();
+        public Storage BattleStorage { get; } = new();
         public Storage FruitStorage { get; } = new(keepMutations: false);
         public int Seeds => SeedStorage.Total;
         public int Harvest => FruitStorage.Total;
@@ -57,6 +60,9 @@ namespace Farm
         public bool CanBuyClock => Coins >= ClockPrice && Clocks < int.MaxValue;
         public int Count => plots.Length;
         internal bool HasChanges { get; set; }
+        internal TournamentProfile Profile { get; set; } = new();
+        internal IReadOnlyList<TournamentProfile> Opponents { get; set; } = Array.Empty<TournamentProfile>();
+        public int Rating => Profile.rating;
         public Tournament CurrentTournament { get; private set; }
         internal void SetTournament(Tournament tournament)
         {
@@ -65,6 +71,17 @@ namespace Farm
         }
 
         public int Available(Storage.Slot seed) => seed.Count - (CurrentTournament?.Selected(seed) ?? 0);
+
+        public bool TransferSeeds(Storage.Slot seed, int count, bool toBattle)
+        {
+            var source = toBattle ? SeedStorage : BattleStorage;
+            var target = toBattle ? BattleStorage : SeedStorage;
+            if (seed == null || count < 1 || count > Available(seed) || count > int.MaxValue - target.Total ||
+                !source.TryTake(seed, count)) return false;
+            target.Add(seed.Variety, count);
+            if (!toBattle) CurrentTournament?.TrimOffers(seed);
+            return true;
+        }
 
         public Field(int plots, double growthSeconds, int seedYield, int cropYield, int ripePlot)
             : this(plots, new Variety(new CropType("", growthSeconds, seedYield, cropYield, 0)), ripePlot) { }
@@ -77,10 +94,11 @@ namespace Farm
         public Field(int plots, Func<int, int> roll = null)
         {
             if (plots <= 0) throw new ArgumentOutOfRangeException(nameof(plots));
-            this.plots = new (Variety, double)[plots];
+            this.plots = new (Variety, double, CompostKind)[plots];
+            Composter = new Composter(this);
             this.roll = roll ?? new Random().Next;
-            // Tournament planting also spends seeds directly from the farm.
             SeedStorage.Changed += MarkChanged;
+            BattleStorage.Changed += MarkChanged;
             FruitStorage.Changed += MarkChanged;
         }
 
@@ -114,12 +132,12 @@ namespace Farm
 
         public void PlaceRipe(int plot, Variety initial) => Place(plot, initial, double.NegativeInfinity);
 
-        internal void Place(int plot, Variety initial, double start)
+        internal void Place(int plot, Variety initial, double start, CompostKind compost = CompostKind.None)
         {
             if (plot < 0 || plot >= Count) throw new ArgumentOutOfRangeException(nameof(plot));
             if (initial == null) throw new ArgumentNullException(nameof(initial));
             if (!IsEmpty(plot)) throw new InvalidOperationException($"Plot {plot} is already occupied.");
-            plots[plot] = (initial, start);
+            plots[plot] = (initial, start, compost);
             RegisterCrop(initial.Crop);
             MarkChanged();
         }
@@ -149,6 +167,26 @@ namespace Farm
             return false;
         }
 
+        internal bool TryBuyComposter()
+        {
+            if (!Composter.CanBuy) return false;
+            Coins -= Composter.Next.Price;
+            Composter.Upgrade();
+            return true;
+        }
+
+        internal void Fertilize(int plot, CompostKind kind, double now)
+        {
+            plots[plot].compost = kind;
+            if (kind == CompostKind.Fruit)
+                AdvanceGrowth(plot, now, PlantedAt(plot).Crop.GrowthSeconds * (Composter.Rules.Growth / 100d));
+            MarkChanged();
+        }
+
+        void AdvanceGrowth(int plot, double now, double seconds) =>
+            plots[plot].start = RemainingSeconds(plot, now) <= seconds
+                ? double.NegativeInfinity : plots[plot].start - seconds;
+
         public bool TryBuyBrush()
         {
             if (!CanBuyBrush) return false;
@@ -176,8 +214,7 @@ namespace Farm
         public bool TryUseClock(int plot, double now)
         {
             if (!CanUseClock(plot, now)) return false;
-            plots[plot].start = RemainingSeconds(plot, now) <= ClockSeconds
-                ? double.NegativeInfinity : plots[plot].start - ClockSeconds;
+            AdvanceGrowth(plot, now, ClockSeconds);
             Clocks--;
             MarkChanged();
             return true;
@@ -227,7 +264,7 @@ namespace Farm
         public bool TryPlant(int plot, Storage.Slot seed, double now)
         {
             if (!IsEmpty(plot) || seed == null || Available(seed) <= 0 || !SeedStorage.TryTakeOne(seed)) return false;
-            plots[plot] = (seed.Variety, now);
+            plots[plot] = (seed.Variety, now, CompostKind.None);
             return true;
         }
 
@@ -263,8 +300,9 @@ namespace Farm
             int seedCount = plant.SeedYield;
             if (Harvest > int.MaxValue - plant.FruitYield || Seeds > int.MaxValue - seedCount) return false;
             var seeds = new Storage();
+            var boost = plots[plot].compost == CompostKind.Seed ? Composter.Rules : null;
             for (int i = 0; i < seedCount; i++)
-                seeds.Add(crop.MutationPool?.CreateSeed(plant, roll) ?? plant, 1);
+                seeds.Add(crop.MutationPool?.CreateSeed(plant, roll, boost) ?? plant, 1);
 
             result = new HarvestResult(plant, seeds);
             Store(result);

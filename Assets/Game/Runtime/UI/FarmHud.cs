@@ -21,6 +21,20 @@ namespace Farm
         Badge levelBar;
         Text levelLabel;
         TournamentWindow tournament;
+        ComposterWindow composter;
+        internal CompostKind CompostTool { get; private set; }
+        internal void BindComposter(Camera view, Transform bed)
+        {
+            composter = gameObject.AddComponent<ComposterWindow>();
+            composter.Bind(this, state, shop, hint.font, view, bed);
+        }
+
+        internal void SelectCompost(CompostKind kind)
+        {
+            CancelTool();
+            noticeUntil = 0;
+            CompostTool = kind;
+        }
         public bool InTournament => tournament && tournament.IsOpen;
 
         public void BindTournament(System.Collections.Generic.IReadOnlyDictionary<string, CropType> crops)
@@ -45,7 +59,10 @@ namespace Farm
             brush = CreateTool("Brush", -420, Tool.Brush, out brushLabel, out brushCount);
             clock = CreateTool("Clock", -196, Tool.Clock, out clockLabel, out clockCount);
             CancelTool();
-            ((RectTransform)hint.transform.parent).anchoredPosition = new Vector2(133, 46);
+            var hintPanel = (RectTransform)hint.transform.parent;
+            hintPanel.anchoredPosition = new Vector2(40, 46);
+            hintPanel.sizeDelta = new Vector2(238, 50);
+            hint.rectTransform.sizeDelta = new Vector2(226, 44);
             hint.resizeTextForBestFit = true;
             hint.resizeTextMaxSize = hint.fontSize;
             storage.Bind(plant, field);
@@ -118,6 +135,7 @@ namespace Farm
 
         void SetTool(Tool active)
         {
+            CompostTool = CompostKind.None;
             tool = active;
             FirstParent = -1;
             brush.GetComponent<Badge>().SetKind(Crossing ? Badge.Kind.ActiveBrush : Badge.Kind.Brush);
@@ -129,6 +147,7 @@ namespace Farm
 
         public bool CanSelect(int plot, double now)
         {
+            if (CompostTool != CompostKind.None) return state.Composter.CanApply(plot, CompostTool, now);
             if (UsingClock) return state.CanUseClock(plot, now);
             if (!Crossing) return true;
             return FirstParent < 0 ? state.HasPartner(plot, now)
@@ -197,6 +216,9 @@ namespace Farm
         {
             var unlocked = state.Crops.Where(c => c.UnlockLevel > result.PreviousLevel && c.UnlockLevel <= result.Level)
                 .OrderBy(c => c.UnlockLevel).Select(c => c.Name);
+            int? unlock = state.Composter.Next?.Unlock;
+            if (unlock > result.PreviousLevel && unlock <= result.Level)
+                unlocked = unlocked.Append(state.Composter.Level == 0 ? "Компостер" : "Улучшение компостера");
             storage.ShowHarvest(result, string.Join(", ", unlocked));
         }
         public void BalanceStatus(string message, bool error = false)
@@ -208,19 +230,24 @@ namespace Farm
             if (!error)
             {
                 storage.RefreshBalance();
+                composter?.Refresh();
                 if (shop.gameObject.activeSelf) shop.Refresh();
             }
         }
         public void CloseStorage()
         {
             CancelTool();
+            tournament?.CloseBattleStorage();
+            composter?.Close();
             storage.gameObject.SetActive(false);
             shop.gameObject.SetActive(false);
         }
 
-        bool WindowOpen => storage.gameObject.activeSelf || shop.gameObject.activeSelf;
+        bool WindowOpen => storage.gameObject.activeSelf || shop.gameObject.activeSelf ||
+            tournament && tournament.StorageOpen || composter && composter.IsOpen;
 
         public bool BlocksField(Vector2 position) => WindowOpen || InTournament || tournament.Hit(position) ||
+            composter.Hit(position) ||
             RectTransformUtility.RectangleContainsScreenPoint(levelBar.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(brush.targetGraphic.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(clock.targetGraphic.rectTransform, position) ||
@@ -238,6 +265,7 @@ namespace Farm
         public void Guide(Field field, int hovered, double now)
         {
             tournament.ShowEntry(!WindowOpen);
+            composter.ShowEntry(!WindowOpen);
             brush.gameObject.SetActive(!WindowOpen);
             clock.gameObject.SetActive(!WindowOpen);
             bool showingNotice = now < noticeUntil;
@@ -248,6 +276,20 @@ namespace Farm
                 return;
             }
             if (WindowOpen) return;
+            if (CompostTool != CompostKind.None)
+            {
+                if (hovered < 0 || field.IsEmpty(hovered)) hint.text = "Выберите растущее растение";
+                else if (field.CompostAt(hovered) != CompostKind.None) hint.text = "Перегной уже внесён";
+                else if (field.Progress(hovered, now) >= 1) hint.text = "Растение уже созрело";
+                else
+                {
+                    var rules = field.Composter.Rules;
+                    hint.text = CompostTool == CompostKind.Fruit ? $"Время роста -{rules.Growth}%" :
+                        field.PlantedAt(hovered).Mutations.Count == 0 ? $"Мутация +{rules.Mutation} п. п." :
+                        $"Наследование +{rules.Inheritance} п. п.";
+                }
+                return;
+            }
             if (UsingClock)
             {
                 if (!field.CanUseClock(hovered, now))
@@ -271,11 +313,12 @@ namespace Farm
                 double remaining = field.RemainingSeconds(hovered, now);
                 string action = remaining == 0 ? "Нажмите, чтобы собрать урожай" :
                     $"До созревания {FormatGrowthTime(remaining)}";
+                if (field.CompostAt(hovered) != CompostKind.None)
+                    action += field.CompostAt(hovered) == CompostKind.Seed ? "\nПерегной из семян" : "\nПерегной из плодов";
                 hint.text = plant.Mutations.Count == 0 ? action : $"{plant.MutationNames}\n{action}";
                 return;
             }
-            if (field.Seeds > 0 && (field.CurrentTournament == null ||
-                field.SeedStorage.Slots.Any(slot => field.Available(slot) > 0)))
+            if (field.Seeds > 0)
             {
                 for (int i = 0; i < field.Count; i++)
                     if (field.IsEmpty(i))

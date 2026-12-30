@@ -14,6 +14,8 @@ namespace Farm
         public int MutationChance { get; private set; }
         public int SeedPrice { get; private set; }
         public int FruitPrice { get; private set; }
+        public int BattleBuyPrice { get; private set; }
+        public int BattleSellPrice { get; private set; }
         public int UnlockLevel { get; private set; }
         public int HarvestExperience { get; private set; }
         public AttackStats Battle { get; private set; }
@@ -24,7 +26,8 @@ namespace Farm
 
         public CropType(string name, double growthSeconds, int seedYield, int cropYield, int mutationChance,
             ProduceIcon icon = default, MutationPool mutationPool = null, int seedPrice = 1, int fruitPrice = 1,
-            AttackStats battle = null, CropArt art = null, int unlockLevel = 1, int harvestExperience = 1)
+            AttackStats battle = null, CropArt art = null, int unlockLevel = 1, int harvestExperience = 1,
+            int battleBuyPrice = 2, int battleSellPrice = 1)
         {
             if (!(growthSeconds > 0) || double.IsInfinity(growthSeconds))
                 throw new ArgumentOutOfRangeException(nameof(growthSeconds));
@@ -34,6 +37,8 @@ namespace Farm
                 throw new ArgumentOutOfRangeException(nameof(mutationChance));
             if (seedPrice < 1 || fruitPrice < 1)
                 throw new ArgumentException("Prices must be positive.");
+            if (battleBuyPrice < 1 || battleSellPrice < 0)
+                throw new ArgumentException("Invalid battle shop prices.");
             if (unlockLevel < 1 || harvestExperience < 1)
                 throw new ArgumentException("Unlock level and harvest experience must be positive.");
             UnlockLevel = unlockLevel;
@@ -41,6 +46,8 @@ namespace Farm
             SeedPrice = seedPrice;
             Battle = battle;
             FruitPrice = fruitPrice;
+            BattleBuyPrice = battleBuyPrice;
+            BattleSellPrice = battleSellPrice;
             Name = name;
             GrowthSeconds = growthSeconds;
             SeedYield = seedYield;
@@ -64,6 +71,8 @@ namespace Farm
             HarvestExperience = next.HarvestExperience;
             Battle = next.Battle;
             FruitPrice = next.FruitPrice;
+            BattleBuyPrice = next.BattleBuyPrice;
+            BattleSellPrice = next.BattleSellPrice;
             MutationPool = next.MutationPool;
         }
     }

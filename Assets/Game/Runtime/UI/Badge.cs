@@ -6,7 +6,7 @@ namespace Farm
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Badge : MaskableGraphic
     {
-        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent, Level, Clock, ActiveClock }
+        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent, Level, Clock, ActiveClock, Ring, Composter }
         [SerializeField] Kind kind;
         ProduceIcon produce;
         [SerializeField] RawImage portrait;
@@ -49,6 +49,12 @@ namespace Farm
             plant = variety;
         }
 
+        public void SetSeed(Variety variety)
+        {
+            plant = variety;
+            SetVerticesDirty();
+        }
+
         public void SetProduce(ProduceIcon value, bool gold = false, CropArt art = null)
         {
             plant = null;
@@ -68,6 +74,17 @@ namespace Farm
             produce = value;
             golden = gold;
             SetVerticesDirty();
+        }
+
+        public static void AddRing(RectTransform icon, Variety variety)
+        {
+            if (variety.Mutations.Count == 0) return;
+            var ring = new GameObject("Mutations", typeof(RectTransform), typeof(Badge)).GetComponent<Badge>();
+            ring.kind = Kind.Ring;
+            ring.plant = variety;
+            ring.raycastTarget = false;
+            ring.rectTransform.SetParent(icon, false);
+            ring.rectTransform.sizeDelta = icon.sizeDelta;
         }
 
         void MutationRing(VertexHelper mesh, Vector2 center, float radius)
@@ -97,6 +114,11 @@ namespace Farm
             Rect rect = GetPixelAdjustedRect();
             Vector2 size = rect.size * .5f;
             Vector2 center = rect.center;
+            if (kind == Kind.Ring)
+            {
+                MutationRing(mesh, center, size.y - 1);
+                return;
+            }
             if (kind == Kind.Harvest || kind == Kind.Parent || kind == Kind.SelectedParent)
             {
                 Vector2 bubble = center + Vector2.up * 3;
@@ -180,6 +202,20 @@ namespace Farm
                 Oval(icon + Vector2.up * 5, new(1.6f,6), 0, ink);
                 Oval(icon + new Vector2(3,-2), new(5,1.8f), -34, ink);
                 Oval(icon, new(2.6f,2.6f), 0, new Color32(231,90,35,255));
+                return;
+            }
+            if (kind == Kind.Composter)
+            {
+                var wood = new Color32(114,59,28,255);
+                var plank = new Color32(223,143,58,255);
+                Rounded(icon + Vector2.down*5, new(15,10), wood);
+                for (int i = 0; i < 3; i++)
+                    Rounded(icon + Vector2.up*(1-i*6), new(16,2.4f), plank);
+                Oval(icon + new Vector2(-11,-5), new(2,11), 0, wood);
+                Oval(icon + new Vector2(11,-5), new(2,11), 0, wood);
+                Oval(icon + new Vector2(1,7), new(2,7), -15, new Color32(60,106,38,255));
+                Oval(icon + new Vector2(6,12), new(9,4), 35, new Color32(68,138,39,255));
+                Oval(icon + new Vector2(-5,10), new(7,4), -32, new Color32(132,186,32,255));
                 return;
             }
             if (kind == Kind.Wallet)

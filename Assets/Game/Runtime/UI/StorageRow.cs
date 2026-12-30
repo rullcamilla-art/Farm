@@ -88,7 +88,11 @@ namespace Farm
             if (level < crop.UnlockLevel) count.text = $"Ур. {crop.UnlockLevel}";
         }
 
-        public void ShowConsumable(string name, Badge.Kind kind) => ShowProductIcon(name, kind);
+        public void ShowConsumable(string name, Badge.Kind kind, string status = "")
+        {
+            ShowProductIcon(name, kind);
+            count.text = status;
+        }
 
         Badge ShowProductIcon(string name, Badge.Kind kind)
         {
@@ -123,7 +127,11 @@ namespace Farm
             bool showSeed = reward && isSeed;
             seedIcon.SetActive(showSeed);
             fruitIcon.SetActive(!showSeed);
-            if (showSeed) return;
+            if (showSeed)
+            {
+                seedIcon.GetComponent<Badge>().SetSeed(variety);
+                return;
+            }
             var icon = fruitIcon.GetComponent<Badge>();
             icon.SetKind(Badge.Kind.Crop);
             icon.SetProduce(variety);

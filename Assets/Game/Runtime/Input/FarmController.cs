@@ -50,6 +50,7 @@ namespace Farm
             balanceDirectory = BalanceTables.DirectoryFor(Application.dataPath, Application.isEditor);
             var tables = ReadBalance(balanceDirectory, true);
             State = LoadFarm(tables);
+            if (save != null) State.Opponents = save.ReadOpponents();
             for (int i = 0; i < State.Count; i++)
             {
                 var plant = State.PlantedAt(i);
@@ -60,6 +61,7 @@ namespace Farm
             hud.Bind(State, Plant);
             hud.BindTournament(crops);
             FitCamera();
+            hud.BindComposter(fieldCamera, beds[0]);
             click = new InputAction("Use plot", InputActionType.Button, "<Pointer>/press");
             click.performed += OnPress;
             click.canceled += OnRelease;
@@ -88,7 +90,7 @@ namespace Farm
                 try
                 {
                     var rules = TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName), crops);
-                    return new Tournament(field.SeedStorage, rules, Roll, field.Effects);
+                    return new Tournament(field, rules, Roll);
                 }
                 catch (InvalidDataException ex)
                 {
@@ -98,7 +100,7 @@ namespace Farm
             }
 
             string path = SavePathOverride ?? Path.Combine(Application.persistentDataPath,
-                Application.isEditor ? "farm-editor.json" : "farm.json");
+                FarmSave.ProfileName(System.Environment.GetCommandLineArgs(), Application.isEditor));
             if (path.Length > 0 && tables != null)
             {
                 save = new FarmSave(path, crops);
@@ -165,7 +167,7 @@ namespace Farm
         {
             try
             {
-                return BalanceTables.Read(directory, crops);
+                return BalanceTables.Read(directory, crops, Application.streamingAssetsPath);
             }
             catch (InvalidDataException ex)
             {
@@ -216,6 +218,15 @@ namespace Farm
             if (pendingHarvest != null || pendingPlot >= 0 || hud.BlocksField(position)) return;
             int plot = Pick(position);
             if (plot < 0) return;
+            if (hud.CompostTool != CompostKind.None)
+            {
+                if (State.Composter.Apply(plot, hud.CompostTool, Time.realtimeSinceStartupAsDouble))
+                {
+                    hud.CancelTool();
+                    hud.BalanceStatus("Перегной внесён");
+                }
+                return;
+            }
             if (hud.UsingClock)
             {
                 if (State.TryUseClock(plot, Time.realtimeSinceStartupAsDouble)) hud.CancelTool();

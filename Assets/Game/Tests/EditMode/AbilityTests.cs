@@ -184,6 +184,26 @@ namespace Farm.Tests
         }
 
         [Test]
+        public void MixedBerriesShortenAttackIntervalAndOnlyLoseTheBlockedBonus()
+        {
+            var field = new Fighter[16];
+            field[5] = Plant(ms: 1500);
+            field[6] = Plant(Cross, 25);
+            field[10] = Plant(Diagonal, 25);
+            var duel = Fight(field, new[] { Plant(Block, 300, 1100) }, roll: 1);
+            Assert.AreEqual(1000, duel.Player[5].WaitMs);
+            duel.AdvanceTo(999);
+            Assert.AreEqual(200, duel.EnemyHp);
+            duel.AdvanceTo(1000);
+            Assert.AreEqual(193, duel.EnemyHp);
+            duel.AdvanceTo(1100);
+            Assert.AreEqual(125, duel.Player[5].Speed);
+            duel.AdvanceTo(1400);
+            Assert.AreEqual(150, duel.Player[5].Speed);
+            Assert.AreEqual(650, duel.Player[5].WaitMs);
+        }
+
+        [Test]
         public void BlockedBerryPausesBonusWithoutResettingNeighborRegardlessOfFrameRate()
         {
             var field = new[] { Plant(Cross, 100), Plant(ms: 2000) };

@@ -66,17 +66,21 @@ namespace Farm
     {
         public const string FileName = "Tournament.txt";
         public const int Rounds = 10, StartingLives = 3, Cells = 16, SeedLimit = 5, MaxHealth = 200;
-        public const int Offers = 5, DroughtStart = 30;
+        public const int MaxOffers = 6, DroughtStart = 30;
         // The first two shops can fill the board. Later shops fund replacements and rerolls.
         public static int Income(int round) => round switch
         {
             1 => 10, 2 => 15, >= 3 and < Rounds => 6, _ => 0
         };
 
-        readonly Dictionary<CropType, int> prices = new();
+        readonly List<CropType> shop = new();
+        internal IReadOnlyDictionary<string, CropType> Crops { get; private set; }
+        internal IReadOnlyDictionary<CropType, string> Ids { get; private set; }
         readonly List<Fighter[]>[] boards = Enumerable.Range(0, Rounds).Select(_ => new List<Fighter[]>()).ToArray();
-        public int Price(CropType crop) => prices[crop];
-        public CropType Offer(Func<int,int> roll) => prices.Keys.ElementAt(roll(prices.Count));
+        int[] slots, rerolls;
+        public int OfferCount(int round) => round < 2 ? 0 : slots[round - 2];
+        public int RerollPrice(int used) => rerolls[Math.Min(used, rerolls.Length - 1)];
+        internal CropType[] Unlocked(int level) => shop.Where(c => c.UnlockLevel <= level).ToArray();
         public IReadOnlyList<Fighter> Enemy(int round, Func<int,int> roll)
         {
             var options = boards[round - 1];
@@ -85,7 +89,7 @@ namespace Farm
 
         public static TournamentRules Read(string path, IReadOnlyDictionary<string, CropType> crops)
         {
-            var config = new TournamentRules();
+            var config = new TournamentRules { Crops = crops, Ids = crops.ToDictionary(p => p.Value, p => p.Key) };
             int line = 0, index = Cells;
             Fighter[] board = null;
             InvalidDataException Error(string reason) => new($"{path} ({line}) - {reason}");
@@ -131,14 +135,36 @@ namespace Farm
                     config.boards[stage - 1].Add(board);
                     index = 0;
                 }
-                else if (row[0] == "price" && row.Length == 3 && int.TryParse(row[2], out int price)
-                    && price > 0 && config.prices.TryAdd(Crop(row[1]), price)) continue;
+                else if (row[0] == "slots" || row[0] == "rerolls")
+                {
+                    bool sizes = row[0] == "slots";
+                    if ((sizes ? config.slots : config.rerolls) != null || row.Length < 2 ||
+                        sizes && row.Length != Rounds) throw Error($"Проверьте таблицу {row[0]}");
+                    var values = new int[row.Length - 1];
+                    for (int i = 0; i < values.Length; i++)
+                    {
+                        if (!int.TryParse(row[i + 1], out int value) || value < 1 ||
+                            sizes && value > MaxOffers || i > 0 && value < values[i - 1])
+                            throw Error($"Проверьте значение {row[i + 1]} в таблице {row[0]}");
+                        values[i] = value;
+                    }
+                    if (sizes) config.slots = values;
+                    else config.rerolls = values;
+                }
+                else if (row[0] == "offer" && row.Length == 2)
+                {
+                    var crop = Crop(row[1]);
+                    if (config.shop.Contains(crop)) throw Error($"Повтор растения в магазине: {row[1]}");
+                    config.shop.Add(crop);
+                }
                 else throw Error(raw);
             }
             if (index != Cells || config.boards.Any(list => list.Count == 0))
                 throw Error("Для каждого раунда нужно полное поле 4×4");
             foreach (var pair in crops)
-                if (!config.prices.ContainsKey(pair.Value)) throw Error($"Нет цены для {pair.Key}");
+                if (!config.shop.Contains(pair.Value)) throw Error($"Нет растения в магазине: {pair.Key}");
+            if (config.slots == null || config.rerolls == null) throw Error("Нужны таблицы slots и rerolls");
+            if (!config.shop.Any(c => c.UnlockLevel == 1)) throw Error("Нет семян для первого уровня");
             return config;
         }
     }

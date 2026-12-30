@@ -69,6 +69,7 @@ namespace Farm
 
         public void ShowSeed(Field field, CropType crop)
         {
+            unit.text = "Цена за штуку";
             int amount = field.SeedStorage.Slots.FirstOrDefault(s =>
                 s.Variety.Crop == crop && s.Variety.Mutations.Count == 0)?.Count ?? 0;
             icon.SetKind(Badge.Kind.Crop);
@@ -91,14 +92,32 @@ namespace Farm
 
         public void ShowBrush(Field field)
         {
+            unit.text = "Цена за штуку";
             icon.SetKind(Badge.Kind.Brush);
             caption.text = "Кисточка";
             description.text = "Для скрещивания растений\nодного вида с мутациями";
             Show($"В запасе: {field.Brushes}", Field.BrushPrice, "Купить", field.CanBuyBrush);
         }
 
+        public void ShowComposter(Field field)
+        {
+            var c = field.Composter;
+            var tier = c.Next ?? c.Current;
+            icon.SetKind(Badge.Kind.Composter);
+            caption.text = "Компостер";
+            description.text = "Из семян и плодов делает перегной\nдля мутаций или быстрого роста";
+            string action = c.Next == null ? "Макс. уровень" : field.Level < tier.Unlock ? $"С уровня {tier.Unlock}" :
+                c.Level == 0 ? "Купить" : $"Улучшить до ур. {c.Level + 1}";
+            Show($"Отсеков {tier.Slots}  ·  Цикл {FarmHud.FormatGrowthTime(tier.Seconds)}",
+                tier.Price, action, c.CanBuy);
+            unit.text = c.Next == null ? "Уже куплен" : c.Level == 0 ? "Цена" : "Улучшение";
+            if (c.Next == null) price.text = "";
+            coin.gameObject.SetActive(c.Next != null);
+        }
+
         public void ShowClock(Field field)
         {
+            unit.text = "Цена за штуку";
             icon.SetKind(Badge.Kind.Clock);
             caption.text = "Часы";
             description.text = $"Сокращают время роста\nодного растения на {Field.ClockMinutes} мин";
@@ -108,6 +127,7 @@ namespace Farm
         void Show(string quantity, long cost, string action, bool available)
         {
             stock.text = quantity;
+            coin.gameObject.SetActive(true);
             price.text = cost.ToString();
             float extra = Mathf.Clamp((price.text.Length - 5) * 14, 0, 94);
             unit.rectTransform.sizeDelta = new Vector2(174 - extra, 42);

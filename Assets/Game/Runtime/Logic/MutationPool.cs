@@ -35,10 +35,13 @@ namespace Farm
         public IEnumerable<string> Ids => byId.Keys;
         public Mutation Find(string id) => byId.TryGetValue(id, out var entry) ? entry : null;
 
-        public Variety CreateSeed(Variety plant, Func<int, int> roll)
+        public Variety CreateSeed(Variety plant, Func<int, int> roll) => CreateSeed(plant, roll, null);
+
+        internal Variety CreateSeed(Variety plant, Func<int, int> roll, CompostRules compost)
         {
-            var seed = Inherit(plant, roll);
-            if (roll(100) >= seed.Crop.MutationChance) return seed;
+            var seed = Inherit(plant, roll, compost?.Inheritance ?? 0);
+            int bonus = plant.Mutations.Count == 0 ? compost?.Mutation ?? 0 : 0;
+            if (roll(100) >= Math.Min(100, seed.Crop.MutationChance + bonus)) return seed;
             bool attacks = seed.Crop.Battle?.Ability.Attacks == true;
             int weight = attacks ? totalWeight : supportWeight;
             if (weight == 0) return seed;
@@ -54,13 +57,13 @@ namespace Farm
             throw new InvalidOperationException("Mutation roll outside the table.");
         }
 
-        Variety Inherit(Variety plant, Func<int, int> roll)
+        Variety Inherit(Variety plant, Func<int, int> roll, int bonus)
         {
             if (plant.Mutations.Count == 0) return plant;
             var inherited = plant.Mutations.Where(id =>
             {
                 if (!plant.Crop.CanInherit(id)) return false;
-                int chance = Find(id)?.InheritanceChance ?? 100;
+                int chance = Math.Min(100, (Find(id)?.InheritanceChance ?? 100) + bonus);
                 return chance == 100 || roll(100) < chance;
             }).ToArray();
             return inherited.Length == plant.Mutations.Count ? plant : new Variety(plant.Crop, inherited);

@@ -241,7 +241,7 @@ namespace Farm.Tests
             Assert.AreEqual(stage, run.Round);
             for(int i=1;i<16;i++) run.Sell(i);
             Assert.IsTrue(run.Buy(0));
-            for (int lives = 2; lives >= 0; lives--)
+            for (int lives = run.Lives - 1; lives >= 0; lives--)
             {
                 Assert.IsTrue(run.StartFight());
                 run.AdvanceTo(50000);
@@ -260,8 +260,119 @@ namespace Farm.Tests
         }
 
         [Test]
+        public void BothShopsSharePricesButOnlyFrozenOffersCarryOver()
+        {
+            var field = new Field(1);
+            field.ApplyLevels(new long[] { 0, 10 });
+            field.RestoreProgress(0, 0, 0, 10);
+            int pick = 0;
+            run = new Tournament(field, rules, n => pick % n);
+            field.SetTournament(run);
+            var mutant = new Variety(crops["carrot"], "gold_rush", "fertility");
+            field.SeedStorage.Add(mutant, 4);
+            Assert.IsFalse(run.Pack(field.SeedStorage.Slots[0], true));
+            Assert.IsTrue(field.TransferSeeds(field.SeedStorage.Slots[0], 3, true));
+            var seed = field.BattleStorage.Slots[0];
+            run.Pack(seed, true);
+            run.NextRound();
+            Assert.IsFalse(run.ToggleFreeze(true));
+            run.StartFight();
+            run.AdvanceTo(60000);
+            Assert.IsTrue(run.NextRound());
+            Assert.AreEqual(2, run.PersonalShop.Count(s => s != null));
+            Assert.IsTrue(run.Shop.All(c => c == crops["carrot"]));
+            Assert.IsTrue(run.ToggleFreeze(false));
+            pick = 1;
+            Assert.IsTrue(run.Reroll(true));
+            Assert.AreEqual(2, run.RerollPrice);
+            Assert.IsTrue(run.Reroll());
+            Assert.IsTrue(run.Shop.All(c => c == crops["pea"]));
+            Assert.IsTrue(run.Reroll(true));
+            Assert.AreEqual(4, run.RerollPrice);
+            Assert.AreEqual(4, run.Funds);
+            Assert.IsTrue(run.Buy(0, true));
+            Assert.IsFalse(run.Buy(0, true));
+            Assert.IsFalse(run.Reroll());
+            Assert.AreEqual(2, seed.Count);
+            Assert.AreEqual(2, run.Bag.Single().Count);
+            Assert.IsTrue(run.Bag.Single().Variety.Matches(mutant));
+            Assert.IsTrue(run.Plant(run.Bag[0], 0));
+            Assert.AreEqual(2, seed.Count);
+            Assert.IsTrue(run.Frozen);
+            Assert.IsFalse(run.PersonalFrozen);
+            pick = 0;
+            run.StartFight();
+            run.AdvanceTo(60000);
+            Assert.IsTrue(run.NextRound());
+            Assert.IsFalse(run.Frozen);
+            Assert.AreEqual(1, run.RerollPrice);
+            Assert.IsTrue(run.Shop.All(c => c == crops["pea"]));
+            Assert.AreSame(seed, run.PersonalShop[0]);
+            Assert.IsTrue(field.TransferSeeds(seed, 1, false));
+            Assert.IsFalse(field.TransferSeeds(seed, 1, false));
+            Assert.IsFalse(run.Buy(0, true));
+            Assert.IsFalse(run.Reroll(true));
+            Assert.AreEqual(2, field.SeedStorage.Slots.Single().Count);
+        }
+
+        [Test]
+        public void FrozenShopKeepsUnsoldSeedsAndFillsNewSlotsAtRoundFour()
+        {
+            var field = new Field(1) { Effects = effects };
+            field.ApplyLevels(new long[] { 0, 10 });
+            field.RestoreProgress(0, 0, 0, 10);
+            var fast = new CropType("Test",1,1,1,0,battle:new AttackStats(200,100,0));
+            field.BattleStorage.Add(new Variety(fast),1);
+            int choice = 0;
+            run = new Tournament(field, rules, n => n == 2 ? choice : 0);
+            run.Pack(field.BattleStorage.Slots.Single(), true);
+            run.NextRound();
+            run.Plant(run.Bag.Single(), 0);
+            for (int round = 1; round <= 10; round++)
+            {
+                Assert.AreEqual(rules.OfferCount(round), run.Shop.Count);
+                Assert.AreEqual(run.Shop.Count, run.PersonalShop.Count);
+                Assert.IsFalse(run.ToggleFreeze(true));
+                if (round == 3)
+                {
+                    Assert.IsTrue(run.Buy(1));
+                    Assert.IsTrue(run.ToggleFreeze(false));
+                    choice = 1;
+                }
+                if (round == 4)
+                    CollectionAssert.AreEqual(new[] {"carrot","pea","carrot","carrot","pea"}.Select(id => crops[id]), run.Shop);
+                if (round == 5) Assert.IsTrue(run.Shop.All(c => c == crops["pea"]));
+                if (round == 10)
+                {
+                    Assert.IsFalse(run.ToggleFreeze(false));
+                    break;
+                }
+                run.StartFight();
+                run.AdvanceTo(60000);
+                Assert.IsTrue(run.NextRound());
+            }
+        }
+
+        [Test]
+        public void ShopTablesCoverEachRoundAndCapTheSharedPrice()
+        {
+            CollectionAssert.AreEqual(new[] {0,4,4,5,5,5,6,6,6,6},
+                Enumerable.Range(1,10).Select(rules.OfferCount));
+            CollectionAssert.AreEqual(new[] {1,2,3,4,4,4}, Enumerable.Range(0,6).Select(rules.RerollPrice));
+            Assert.AreEqual(1, rules.Unlocked(1).Length);
+            Assert.AreEqual(2, rules.Unlocked(2).Length);
+        }
+
+        [Test]
         public void TournamentShopGrowthAndFarmOwnership()
         {
+            var field = new Field(1) { Effects = effects };
+            field.ApplyLevels(new long[] { 0, 10 });
+            field.RestoreProgress(0, 0, 0, 10);
+            foreach (var slot in farm.Slots) field.BattleStorage.Add(slot.Variety, slot.Count);
+            farm = field.BattleStorage;
+            bool choosePeas = false;
+            run = new Tournament(field, rules, n => n == 100 ? 99 : choosePeas && n == 2 ? 1 : 0);
             for (int i = 0; i < 4; i++) Assert.IsTrue(run.Pack(farm.Slots[0], true));
             Assert.IsTrue(run.Pack(farm.Slots[1], true));
             Assert.IsFalse(run.Pack(farm.Slots[0], true));
@@ -282,24 +393,28 @@ namespace Farm.Tests
             Assert.IsTrue(run.Plant(run.Bag[0], 1));
             Assert.AreEqual(2, farm.Slots[0].Count);
             Assert.AreEqual(1, run.FromFarm(run.Bag[0]));
-            for (int i = 1; i < 5; i++)
+            for (int i = 1; i < run.Shop.Count; i++)
             {
                 Assert.IsTrue(run.Buy(i));
                 Assert.IsTrue(run.Plant(run.Bag[0], 3+i));
             }
-            Assert.IsFalse(run.Reroll());
+            Assert.AreEqual(4, run.Shop.Count);
+            Assert.IsFalse(run.Buy(4));
+            long carry = run.Funds;
             Assert.IsTrue(run.StartFight());
             Assert.AreEqual(200, run.Fight.PlayerHp);
             run.AdvanceTo(50000);
+            choosePeas = true;
             Assert.IsTrue(run.NextRound());
-            Assert.AreEqual(16, run.Funds);
+            Assert.AreEqual(carry + 15 + run.Player[0].Variety.FertilizerPerRound, run.Funds);
             Assert.AreEqual(0, run.Player[0].Remaining);
-            for (int i = 0; i < 5; i++) Assert.IsTrue(run.Buy(i));
-            Assert.AreEqual(6, run.Packed);
-            for (int i = 8; i < 12; i++) Assert.IsTrue(run.Plant(run.Bag[0], i));
+            for (int i = 0; i < run.Shop.Count; i++) Assert.IsTrue(run.Buy(i));
+            Assert.AreEqual(5, run.Packed);
+            for (int i = 8; i < 12; i++) Assert.IsTrue(run.Plant(run.Bag[1], i));
             Assert.IsTrue(run.StartFight());
             run.AdvanceTo(2000);
-            Assert.AreEqual(200 - 11 * 7 + 2 * 7, run.Fight.EnemyHp);
+            Assert.AreSame(crops["pea"], run.Player[8].Crop);
+            Assert.AreEqual(200 - 6 * crops["carrot"].Battle.Damage - 4 * crops["pea"].Battle.Damage, run.Fight.EnemyHp);
             run.AdvanceTo(50000);
             Assert.IsTrue(run.Fight.Won);
             Assert.IsTrue(run.NextRound());

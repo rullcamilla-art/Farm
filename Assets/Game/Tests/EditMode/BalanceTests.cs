@@ -10,10 +10,10 @@ namespace Farm.Tests
     {
         const string Plants = @"# Баланс
 
-| ID | Растение | Семян за сбор | Время роста, с | Шанс мутации | Плодов за сбор | Стоимость покупки семян | Стоимость продажи плода | Урон атаки | Скорость атаки, с/атака | Время роста в бою, раунды | Уровень для открытия | опыт при взращивании |
-|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|---|
-| carrot | [[Морковка]] | 3 | 12,5 | 100% | 4 | 50 | 10 | 1 | 5,25 | 0 | 1 | 10 |
-| cabbage | Капуста | 1 | 2.5 | 0 | 2 | 100 | 20 | 3 | 10 | 2 | 2 | 18 |
+| ID | Растение | Семян за сбор | Время роста, с | Шанс мутации | Плодов за сбор | Стоимость покупки семян | Стоимость продажи плода | Урон атаки | Скорость атаки, с/атака | Время роста в бою, раунды | Уровень для открытия | опыт при взращивании | Цена покупки в бою | Цена продажи в бою |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|---|---|---|
+| carrot | [[Морковка]] | 3 | 12,5 | 100% | 4 | 50 | 10 | 1 | 5,25 | 0 | 1 | 10 | 7 | 5 |
+| cabbage | Капуста | 1 | 2.5 | 0 | 2 | 100 | 20 | 3 | 10 | 2 | 2 | 18 | 11 | 0 |
 
 Примечание";
         const string Levels = @"| Уровень | Опыт с прошлого уровня |
@@ -279,6 +279,9 @@ namespace Farm.Tests
             Assert.AreSame(slot, field.SeedStorage.Slots[0]);
             Assert.AreEqual("Морковка", carrot.Name);
             Assert.AreEqual(50, carrot.SeedPrice);
+            Assert.AreEqual(7, carrot.BattleBuyPrice);
+            Assert.AreEqual(5, carrot.BattleSellPrice);
+            Assert.Zero(crops["cabbage"].BattleSellPrice);
             Assert.AreEqual(5250, carrot.Battle.IntervalMs);
             Assert.AreEqual(2, crops["cabbage"].Battle.Growth);
             Assert.AreEqual(3, crops["cabbage"].Battle.Damage);
@@ -311,6 +314,10 @@ namespace Farm.Tests
         [TestCase("Капуста", "Капу|ста")]
         [TestCase("50 | 10", "0 | 10")]
         [TestCase("50 | 10", "50 | -10")]
+        [TestCase("7 | 5", "0 | 5")]
+        [TestCase("7 | 5", "7 | -1")]
+        [TestCase("7 | 5", "7 | 1,5")]
+        [TestCase("Цена продажи в бою", "Продажа")]
         [TestCase("5,25", "0")]
         [TestCase("5,25", "0.0001")]
         [TestCase("5,25 | 0", "5 | -1")]

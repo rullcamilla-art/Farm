@@ -16,6 +16,8 @@ namespace Farm
         public const string Mutations = "ai-generated/Новые мутации.md";
         public const string Abilities = "ai-generated/Особенности растений.md";
         public const string Folder = "Balance";
+        public const string ComposterFile = "Composter.txt";
+        CompostRules compost;
         public PeriodicStats Burn { get; private set; }
         public PeriodicStats Poison { get; private set; }
 
@@ -32,7 +34,8 @@ namespace Farm
         readonly Dictionary<CropType, CropType> changes = new();
         readonly List<long> thresholds = new();
 
-        public static BalanceTables Read(string directory, IReadOnlyDictionary<string, CropType> crops)
+        public static BalanceTables Read(string directory, IReadOnlyDictionary<string, CropType> crops,
+            string streamingAssets = null)
         {
             var mutations = new List<Mutation>();
             var colors = new HashSet<Color32>();
@@ -103,7 +106,7 @@ namespace Farm
             foreach (var row in Rows(directory, Plants, "Растение", "Время роста, с", "Плодов за сбор", "Семян за сбор",
                          "Шанс мутации", "Стоимость покупки семян", "Стоимость продажи плода",
                          "Урон атаки", "Скорость атаки, с/атака", "Время роста в бою, раунды",
-                         "Уровень для открытия", "опыт при взращивании"))
+                         "Уровень для открытия", "опыт при взращивании", "Цена покупки в бою", "Цена продажи в бою"))
             {
                 if (!crops.TryGetValue(row.Id, out var crop))
                     throw row.Error($"Неизвестный ID растения {row.Id}");
@@ -129,19 +132,49 @@ namespace Farm
                     new AttackStats(damage, row.Milliseconds("Скорость атаки, с/атака"),
                         row.Number("Время роста в бою, раунды", 0), ability),
                     unlockLevel: row.Number("Уровень для открытия", 1, tables.thresholds.Count),
-                    harvestExperience: row.Number("опыт при взращивании", 1)));
+                    harvestExperience: row.Number("опыт при взращивании", 1),
+                    battleBuyPrice: row.Number("Цена покупки в бою", 1),
+                    battleSellPrice: row.Number("Цена продажи в бою", 0)));
             }
             foreach (var pair in crops)
                 if (!tables.changes.ContainsKey(pair.Value))
                     throw new InvalidDataException($"{Plants} - нет ID {pair.Key}");
             if (!tables.changes.Values.Any(c => c.UnlockLevel == 1))
                 throw new InvalidDataException($"{Plants} - нужна хотя бы одна культура первого уровня");
+            if (streamingAssets != null)
+                tables.compost = ReadComposter(streamingAssets, tables.thresholds.Count);
             return tables;
+        }
+
+        internal static CompostRules ReadComposter(string directory, int maxLevel)
+        {
+            var tiers = new List<CompostRules.Tier>();
+            foreach (var row in Rows(directory, ComposterFile, "Отсеки", "Уровень фермы", "Цена", "Время, с"))
+            {
+                if (row.Id != (tiers.Count + 1).ToString()) throw row.Error("Уровни должны идти с 1 по порядку");
+                var tier = new CompostRules.Tier(row.Number("Уровень фермы", 1, maxLevel), row.Number("Цена", 1),
+                    row.Number("Отсеки", 1, 3), row.Number("Время, с", 1));
+                if (tiers.Count > 0 && (tier.Slots < tiers[^1].Slots || tier.Seconds > tiers[^1].Seconds ||
+                    tier.Unlock < tiers[^1].Unlock || tier.Slots == tiers[^1].Slots && tier.Seconds == tiers[^1].Seconds))
+                    throw row.Error("Улучшение должно добавлять отсеки или сокращать время");
+                tiers.Add(tier);
+            }
+            if (tiers.Count != 3) throw new InvalidDataException($"{ComposterFile} - нужны уровни 1, 2 и 3");
+            var rows = Rows(directory, ComposterFile, "Вместимость", "Вес семени", "Вес плода", "За уровень",
+                "За мутацию", "Мутация", "Наследование", "Сокращение роста").ToArray();
+            if (rows.Length != 1 || rows[0].Id != "base")
+                throw new InvalidDataException($"{ComposterFile} - нужна одна строка base");
+            var settings = rows[0];
+            return new CompostRules(tiers.ToArray(), settings.Number("Вместимость", 1),
+                settings.Number("Вес семени", 1), settings.Number("Вес плода", 1), settings.Number("За уровень", 1),
+                settings.Number("За мутацию", 1), settings.Percent("Мутация"), settings.Percent("Наследование"),
+                settings.Percent("Сокращение роста"));
         }
 
         public void Apply(Field field, double now)
         {
             field.KeepRipePlants(now);
+            if (compost != null) field.Composter.Configure(compost);
             field.Effects = (Burn, Poison);
             ApplyDefinitions();
             field.ApplyLevels(thresholds);

@@ -44,7 +44,8 @@ namespace Farm.Tests
             bool lockSeeds = false)
         {
             File.WriteAllText(Path.Combine(directory, BalanceTables.Levels),
-                "| Уровень | Опыт с прошлого уровня |\n|---|---|\n| 1 | 0 |\n| 2 | 20 |\n| 3 | 36 |");
+                "| Уровень | Опыт с прошлого уровня |\n|---|---|\n| 1 | 0 |\n| 2 | 20 |\n| 3 | 36 |" +
+                "\n| 4 | 56 |\n| 5 | 80 |\n| 6 | 108 |\n| 7 | 140 |\n| 8 | 176 |");
             int Unlock(string id) => !lockSeeds ? 1 : id == "pea" ? 2 : 3;
             File.WriteAllText(Path.Combine(directory, BalanceTables.Abilities),
                 $@"| ID | Действие | Сила | Шанс ответа |
@@ -59,12 +60,12 @@ namespace Farm.Tests
 | burn | 1 | 1 | 3 |
 | poison | 1 | 2 | 4 |");
             File.WriteAllText(Path.Combine(directory, BalanceTables.Plants),
-                $@"| Растение | Время роста, с | Плодов за сбор | Семян за сбор | Шанс мутации | ID | Стоимость продажи плода | Стоимость покупки семян | Урон атаки | Скорость атаки, с/атака | Время роста в бою, раунды | Уровень для открытия | опыт при взращивании |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| [[Морковка]] | {growth} | 1 | 2 | {chance}% | carrot | 10 | {seedPrice} | 1 | 5 | 0 | 1 | 10 |
-| [[Капуста]] | {cabbageGrowth} | 1 | 2 | {chance}% | cabbage | 20 | 100 | 3 | 10 | 2 | {Unlock("cabbage")} | 14 |
+                $@"| Растение | Время роста, с | Плодов за сбор | Семян за сбор | Шанс мутации | ID | Стоимость продажи плода | Стоимость покупки семян | Урон атаки | Скорость атаки, с/атака | Время роста в бою, раунды | Уровень для открытия | опыт при взращивании | Цена покупки в бою | Цена продажи в бою |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| [[Морковка]] | {growth} | 1 | 2 | {chance}% | carrot | 10 | {seedPrice} | 1 | 5 | 0 | 1 | 10 | 7 | 5 |
+| [[Капуста]] | {cabbageGrowth} | 1 | 2 | {chance}% | cabbage | 20 | 100 | 3 | 10 | 2 | {Unlock("cabbage")} | 14 | 11 | 0 |
 " + string.Join("\n", System.Array.ConvertAll(additionalCrops, crop =>
-                    $"| [[{crop.name}]] | 5 | 1 | 2 | 25% | {crop.id} | 10 | 50 | 7 | 2 | 0 | {Unlock(crop.id)} | 12 |")));
+                    $"| [[{crop.name}]] | 5 | 1 | 2 | 25% | {crop.id} | 10 | 50 | 7 | 2 | 0 | {Unlock(crop.id)} | 12 | 3 | 2 |")));
             File.WriteAllText(Path.Combine(directory, BalanceTables.Mutations),
                 $@"| Мутация | ID | Сила | Вес | Шанс наследования | Цвет грядки | Удобрений за раунд |
 |---|---|---|---|---|---|---|
@@ -170,8 +171,8 @@ namespace Farm.Tests
             var window = Object.FindAnyObjectByType<TournamentWindow>();
             CropType Crop(ProduceIcon icon) => field.Crops.Single(c => c.Icon == icon);
             foreach (var icon in new[] { ProduceIcon.Radish, ProduceIcon.Carrot, ProduceIcon.Cabbage })
-                field.SeedStorage.Add(new Variety(Crop(icon), "gold_rush"), 1);
-            field.SeedStorage.Add(new Variety(Crop(ProduceIcon.Radish)), 1);
+                field.BattleStorage.Add(new Variety(Crop(icon), "gold_rush"), 1);
+            field.BattleStorage.Add(new Variety(Crop(ProduceIcon.Radish)), 1);
             const string root = "FarmHUD/Battle/Stage/";
             const string bed = "Arena/Player/Bed";
             void Press(string button) => GameObject.Find(root + button).GetComponent<Button>().onClick.Invoke();
@@ -220,9 +221,9 @@ namespace Farm.Tests
             var window = Object.FindAnyObjectByType<TournamentWindow>();
             var radish = new Variety(field.Crops.Single(c => c.Icon == ProduceIcon.Radish),
                 "toxicity", "vampire", "predator", "overexpression");
-            field.SeedStorage.Add(radish, 1);
+            field.BattleStorage.Add(radish, 1);
             foreach (var icon in new[] { ProduceIcon.Strawberry, ProduceIcon.Pumpkin, ProduceIcon.Tomato })
-                field.SeedStorage.Add(new Variety(field.Crops.Single(c => c.Icon == icon)), 1);
+                field.BattleStorage.Add(new Variety(field.Crops.Single(c => c.Icon == icon)), 1);
             const string root = "FarmHUD/Battle/Stage/";
             void Press(string button) => GameObject.Find(button).GetComponent<Button>().onClick.Invoke();
             Press("FarmHUD/Tournament");
@@ -600,11 +601,15 @@ namespace Farm.Tests
             {
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 WriteTables(15, 75, 4);
+                string plants = Path.Combine(directory, BalanceTables.Plants);
+                File.WriteAllText(plants, File.ReadAllText(plants).Replace("10 | 7 | 5 |", "10 | 8 | 6 |"));
                 string mutations = Path.Combine(directory, BalanceTables.Mutations);
                 File.WriteAllText(mutations, File.ReadAllText(mutations).Replace("gold_rush | 2", "gold_rush | 5")
                     .Replace("Золотой | 3", "Золотой | 7"));
                 yield return PressF5();
                 Assert.AreEqual("Баланс обновлён", Label("Hint/Label"));
+                Assert.AreEqual(8, crop.BattleBuyPrice);
+                Assert.AreEqual(6, crop.BattleSellPrice);
                 Assert.AreEqual(50, gold.Variety.SalePrice);
                 Assert.AreEqual(7, gold.Variety.FertilizerPerRound);
                 Assert.AreEqual(4, crop.Battle.Ability.Power);

@@ -138,23 +138,30 @@ namespace Farm
             RefreshSpeed();
         }
 
+        // Empty cells can show the same range during placement as a mature plant in battle.
+        internal int SpeedBonusFrom(int source, int target)
+        {
+            var berry = plants[source];
+            if (berry == null || berry.BlockMs > 0 || !berry.Ability.Passive) return 0;
+            int dx = Math.Abs(source % 4 - target % 4), dy = Math.Abs(source / 4 - target / 4);
+            return berry.Ability.Action switch
+            {
+                BattleAction.Cross when dx + dy == 1 => berry.Ability.Power,
+                BattleAction.Diagonal when dx == 1 && dy == 1 => berry.Ability.Power,
+                _ => 0
+            };
+        }
+
         internal void RefreshSpeed()
         {
-            foreach (var plant in plants)
-                if (plant != null) plant.Speed = 100;
-            for (int i = 0; i < Cells; i++)
+            for (int target = 0; target < Cells; target++)
             {
-                var source = plants[i];
-                if (source == null || source.BlockMs > 0) continue;
-                var action = source.Ability.Action;
-                if (action != BattleAction.Cross && action != BattleAction.Diagonal) continue;
-                for (int j = 0; j < Cells; j++)
-                {
-                    if (plants[j] == null || plants[j].Ability.Passive) continue;
-                    int dx = Math.Abs(i % 4 - j % 4), dy = Math.Abs(i / 4 - j / 4);
-                    if (action == BattleAction.Cross ? dx + dy == 1 : dx == 1 && dy == 1)
-                        plants[j].Speed += source.Ability.Power;
-                }
+                var plant = plants[target];
+                if (plant == null || plant.Ability.Passive) continue;
+                int bonus = 0;
+                for (int source = 0; source < Cells; source++)
+                    bonus += SpeedBonusFrom(source, target);
+                plant.Speed = 100 + bonus;
             }
         }
 

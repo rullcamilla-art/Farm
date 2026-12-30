@@ -59,7 +59,9 @@ namespace Farm
                 }
                 var header = Box(boards,"Health"+side,0,dir*359,324,44,Pine,21,Shape.Flat);
                 Icon(header,Shape.Heart,-140,0,30);
-                Label(header,ally ? "Вы" : "Соперник",-73,0,99,36,18,Cream,TextAnchor.MiddleLeft);
+                string name = ally ? $"Вы {Run.StartRating}" :
+                    Run.HasPlayerOpponent ? $"Игрок {Run.OpponentRating}" : "Соперник";
+                Label(header,name,-73,0,99,36,18,Cream,TextAnchor.MiddleLeft);
                 Box(header,"Track",66,0,175,29,Hex(0x442A22),13,Shape.Flat);
                 var fill = bars[side] = Box(header,"Fill",-19,0,170,24,ally ? Hex(0x68B539) : Hex(0xD9563D),12,Shape.Flat);
                 fill.pivot=new Vector2(0,.5f);
@@ -75,34 +77,51 @@ namespace Farm
             banner = Label(boards,"Расстановка",0,0,282,37,21,Cream);
         }
 
-        void RefreshBeds()
+        void RefreshBeds(CombatSide preview = null)
         {
             for(int i=0;i<beds.Length;i++)
             {
                 var bed=beds[i];
                 var fighter=i<Cells ? Run.Player[i] : Run.Enemy[i-Cells];
                 var plot = bed.Root.GetComponent<GardenGraphic>();
-                plot.color = i==selectedCell ? Honey : Hex(0xB96C3D);
-                if (bed.Content==fighter) continue;
-                bed.Content=fighter;
-                plot.SetPlotPlant(fighter?.Variety);
-                Remove(bed.Plant);
-                Remove(bed.Progress);
-                if (bed.Growth) Remove(bed.Growth.rectTransform);
-                if (fighter==null) continue;
-                int growth=fighter.Remaining;
-                bed.Plant=Produce(bed.Root,fighter.Variety,0,growth>0 ? 6 : 1,growth>0 ? 39 : 59);
-                bed.Pose = bed.Plant.GetComponent<RawImage>();
-                if (growth>0)
+                var target = i<Cells ? preview?[i] : null;
+                bool affected = preview != null && i<Cells && (fighter==null || target?.Ability.Passive==false)
+                    && preview.SpeedBonusFrom(selectedCell,i)>0;
+                plot.color = i==selectedCell ? Honey : affected ? Green : Hex(0xB96C3D);
+                if (bed.Content!=fighter) SetFighter(bed,plot,fighter);
+                if (bed.Status)
                 {
-                    bed.Progress=Box(bed.Root,"Age",0,-18,57,20,Pine,9,Shape.Flat);
-                    bed.Growth=Label(bed.Root,$"{growth} р.",0,-18,56,20,15,Cream);
+                    bool show = (affected || i==selectedCell) && target?.Speed>100;
+                    bed.Status.transform.parent.gameObject.SetActive(show);
+                    if (show) bed.Status.text=$"+{target.Speed-100}%";
                 }
-                else
-                {
-                    bed.Progress=Box(bed.Root,"Cooldown",-26,-25,0,5,Honey,2,Shape.Flat);
-                    bed.Progress.pivot=new Vector2(0,.5f);
-                }
+            }
+        }
+
+        void SetFighter(Bed bed, GardenGraphic plot, Fighter fighter)
+        {
+            bed.Content=fighter;
+            plot.SetPlotPlant(fighter?.Variety);
+            Remove(bed.Plant);
+            Remove(bed.Progress);
+            if (bed.Growth) Remove(bed.Growth.rectTransform);
+            if (bed.Status) Remove((RectTransform)bed.Status.transform.parent);
+            bed.Status=bed.Growth=null;
+            if (fighter==null) return;
+            int growth=fighter.Remaining;
+            bed.Plant=Produce(bed.Root,fighter.Crop,0,growth>0 ? 6 : 1,growth>0 ? 39 : 59,fighter.Variety.IsGolden);
+            bed.Pose = bed.Plant.GetComponent<RawImage>();
+            if (growth>0)
+            {
+                bed.Progress=Box(bed.Root,"Age",0,-18,57,20,Pine,9,Shape.Flat);
+                bed.Growth=Label(bed.Root,$"{growth} р.",0,-18,56,20,15,Cream);
+            }
+            else
+            {
+                bed.Progress=Box(bed.Root,"Cooldown",-26,-25,0,5,Honey,2,Shape.Flat);
+                bed.Progress.pivot=new Vector2(0,.5f);
+                var tag=Box(bed.Root,"Status",0,21,64,19,Pine,8,Shape.Flat);
+                bed.Status=Label(tag,"",0,0,61,19,14,Color.white);
             }
         }
 
@@ -149,7 +168,8 @@ namespace Farm
         {
             Remove(controls);
             controls=Node(stage,"Planning",0,0,1030,780);
-            RefreshBeds();
+            var preview=selectedCell>=0 ? new CombatSide(Run.Player,default) : null;
+            RefreshBeds(preview);
             var left=Box(controls,"Round",-346,224,288,231,Cream,26);
             Icon(left,Shape.Medal,0,94,83);
             Label(left,$"Раунд {Run.Round} из {Rounds}",0,27,250,42,28,Ink);
@@ -167,7 +187,7 @@ namespace Farm
             {
                 Produce(detail,variety,0,104,57);
                 Label(detail,crop.Name,0,56,257,35,25,Ink);
-                Label(detail,Stats(variety,true),0,10,266,60,18,Pine);
+                Label(detail,Stats(variety,true,preview?[selectedCell]?.WaitMs),0,10,266,60,18,Pine);
             }
             else
             {
@@ -181,7 +201,7 @@ namespace Farm
                 hint="До конца турнира это растение не успеет вырасти";
             Label(detail,hint,0,-49,253,56,17,Ink);
             if (active!=null && Run.Shopping)
-                ActionButton(detail,"Sell",$"Продать за {Run.Rules.Price(crop)/2}",0,-102,225,45,Honey,()=>{
+                ActionButton(detail,"Sell",$"Продать за {crop.BattleSellPrice}",0,-102,225,45,Honey,()=>{
                     Run.Sell(selectedCell); selectedCell=-1; Plan();
                 });
             else
@@ -201,15 +221,15 @@ namespace Farm
 
         void BagPanel()
         {
-            var bag=Box(controls,"Bag",346,200,288,340,Cream,25);
-            Icon(bag,Shape.Sack,-106,135,47);
-            Label(bag,$"Мешочек · {Run.Packed}",17,134,212,41,23,Ink);
+            var bag=Box(controls,"Bag",346,221,288,300,Cream,25);
+            Icon(bag,Shape.Sack,-106,118,45);
+            Label(bag,$"Мешочек · {Run.Packed}",17,118,212,41,23,Ink);
             if (Run.Bag.Count==0)
             {
                 Label(bag,"Все семена высажены",0,4,236,64,22,Pine);
                 return;
             }
-            var (items,top)=SeedList(bag,Run.Bag.Count,3,258,74,61);
+            var (items,top)=SeedList(bag,Run.Bag.Count,3,258,74,52);
             for(int i=0;i<Run.Bag.Count;i++)
             {
                 var seed=Run.Bag[i];
@@ -218,37 +238,80 @@ namespace Farm
                 Produce(row,seed.Variety,-97,1,50);
                 Label(row,seed.Variety.Crop.Name+" × "+seed.Count,25,13,181,30,19,Ink,TextAnchor.MiddleLeft);
                 int n=Run.FromFarm(seed);
-                string source=n==0 ? "Из магазина" : n==seed.Count ? "С фермы" : $"Ферма {n} · Магазин {seed.Count-n}";
+                string source=n==0 ? "Из магазина" : n==seed.Count ? "Боевой запас" : $"Запас {n} · Магазин {seed.Count-n}";
                 Label(row,MutationLabel(seed.Variety,source),25,-12,181,30,15,Pine,TextAnchor.MiddleLeft);
             }
         }
 
+        bool ownShop;
+
         void ShopPanel()
         {
-            var shop=Box(controls,"Shop",346,-179,288,376,Cream,25);
-            Label(shop,"Магазин",0,155,250,39,25,Ink);
-            Label(shop,$"Удобрения: {Run.Funds}",0,120,246,30,19,Pine);
-            for (int i=0;i<Offers;i++)
+            var shop=Box(controls,"Shop",346,-158,288,428,Cream,25);
+            Label(shop,"Магазин",-68,185,118,36,23,Ink);
+            Label(shop,$"Удобрения: {Run.Funds}",57,184,139,32,18,Pine);
+            void Tab(bool own, string title, float x, bool frozen)
+            {
+                var button=ActionButton(shop,own ? "Personal" : "Random",title,x,144,126,40,
+                    ownShop==own ? Green : Toast,()=>{ownShop=own;Plan();});
+                if (frozen) Box(button,"Frozen",0,-17,90,5,Hex(0x2989B5),2,Shape.Flat);
+            }
+            Tab(false,"Случайные",-65,Run.Frozen);
+            Tab(true,"Мои семена",65,Run.PersonalFrozen);
+            bool empty=ownShop && !Run.HasStock;
+            if (empty)
+                Label(shop,"Нет свободных семян в боевом запасе.",0,-7,238,108,21,Pine);
+            int count=Run.Shop.Count;
+            int visible=ownShop ? Run.PersonalShop.Count(s=>s!=null) : count;
+            if (!empty && visible==0)
+                Label(shop,"Обновите магазин, чтобы увидеть семена из запаса.",0,-7,238,108,20,Pine);
+            int step=Math.Min(56,262/Math.Max(1,visible));
+            int row=0;
+            for (int i=0;!empty && i<count;i++)
             {
                 int index=i;
-                var crop=Run.Shop[i];
-                int y=77-i*46;
-                if (crop==null)
+                var plant=ownShop ? Run.PersonalShop[i]?.Variety :
+                    Run.Shop[i]==null ? null : new Variety(Run.Shop[i]);
+                if (ownShop && plant==null) continue;
+                float y=visible<4 ? 87-row*step : -10+((visible-1)*.5f-row)*step;
+                row++;
+                if (plant==null)
                 {
                     Label(shop,"Куплено",0,y,224,35,17,Hex(0x967547));
                     continue;
                 }
-                Produce(shop,crop,-105,y,41);
-                Label(shop,crop.Name,-15,y,128,34,18,Ink,TextAnchor.MiddleLeft);
-                int price=Run.Rules.Price(crop);
-                ActionButton(shop,"Buy"+i,$"+  {price}",90,y,72,38,Honey,()=>{
-                    if (!Run.Buy(index)) return;
-                    chosen=Run.Bag.First(s=>s.Variety.Crop==crop && s.Variety.Mutations.Count==0);
+                var crop=plant.Crop;
+                Produce(shop,plant,-105,y,Math.Min(48,step-2));
+                bool mutant=plant.Mutations.Count>0;
+                Label(shop,crop.Name,-12,y+(mutant ? 9 : 0),130,24,18,Ink,TextAnchor.MiddleLeft);
+                if (mutant) Label(shop,MutationLabel(plant,""),-12,y-11,130,19,14,Pine,TextAnchor.MiddleLeft);
+                int price=crop.BattleBuyPrice;
+                void Buy()
+                {
+                    if (!Run.Buy(index,ownShop)) return;
+                    Dismiss();
+                    chosen=Run.Bag.First(s=>s.Variety.Matches(plant));
                     selectedCell=-1;
                     Plan();
-                },Run.Funds>=price);
+                }
+                var info=Box(shop,"Info"+i,-39,y,182,step-1,Color.clear,0,Shape.Flat,true);
+                Listen(info,()=>{
+                    string names=plant.Mutations.Count==0 ? "Обычные семена" : plant.MutationNames;
+                    var panel=Dialog(crop.Name,names+"\n"+Stats(plant,true));
+                    Produce(panel,plant,0,153,76);
+                    ActionButton(panel,"Back","Назад",-133,-94,210,56,Toast,Dismiss);
+                    ActionButton(panel,"Buy",$"Купить за {price}",112,-94,250,56,Honey,Buy,Run.Funds>=price);
+                });
+                ActionButton(shop,"Buy"+i,$"+  {price}",90,y,72,38,Honey,Buy,Run.Funds>=price);
             }
-            ActionButton(shop,"Reroll","Обновить за 1",0,-151,244,45,Toast,()=>{Run.Reroll();Plan();},Run.Funds>0);
+            if (!empty && visible>0 && visible<4)
+                Label(shop,"При покупке семя списывается из боевого запаса.",0,-98,232,72,17,Pine);
+            ActionButton(shop,"Reroll",$"Обновить · {Run.RerollPrice}",-65,-173,126,48,Toast,
+                ()=>{Run.Reroll(ownShop);Plan();},!empty && Run.Funds>=Run.RerollPrice);
+            bool frozen=ownShop ? Run.PersonalFrozen : Run.Frozen;
+            ActionButton(shop,"Freeze",frozen ? "Разморозить" : "Заморозить",65,-173,126,48,
+                frozen ? Hex(0x93DBFA) : Toast,()=>{Run.ToggleFreeze(ownShop);Plan();},
+                Run.CanToggleFreeze(ownShop));
         }
 
         void StartFight()
@@ -272,8 +335,6 @@ namespace Farm
             foreach (var bed in beds)
             {
                 if (bed.Content==null || bed.Content.Remaining>0) continue;
-                var tag=Box(bed.Root,"Status",0,21,64,19,Pine,8,Shape.Flat);
-                bed.Status=Label(tag,"",0,0,61,19,14,Color.white);
                 if (bed.Content.Crop.Battle.Ability.Passive) continue;
                 if (bed.Pose)
                 {
