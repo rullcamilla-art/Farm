@@ -32,6 +32,31 @@ namespace Farm.Tests
         }
 
         [Test]
+        public void SeedReturnsStartAtAdjustedRatingThresholdAndUseBothTables()
+        {
+            var lines = File.ReadAllLines(Path.Combine(Application.streamingAssetsPath,TournamentRules.FileName));
+            int rounds = System.Array.FindIndex(lines,s=>s.StartsWith("returns "));
+            int lives = System.Array.FindIndex(lines,s=>s.StartsWith("lifeReturns "));
+            lines[rounds] = "returns 1 2 3 4 5 6 7";
+            lines[lives] = "lifeReturns 1 2 3";
+            var config = TournamentRules.Parse(lines,crops);
+            Assert.Zero(config.SeedReturns(5,0,0));
+            Assert.AreEqual(1,config.SeedReturns(6,0,0));
+            Assert.AreEqual(2,config.SeedReturns(7,0,0));
+            Assert.AreEqual(3,config.SeedReturns(6,6,0));
+            Assert.AreEqual(1,config.SeedReturns(7,-6,0));
+            for (int i=0;i<=3;i++) Assert.AreEqual(5+i,config.SeedReturns(10,0,i));
+            lines[rounds] = "returns 1 1 2 2 3 3 4";
+            lines[lives] = "lifeReturns 0 2 4";
+            Assert.AreEqual(7,TournamentRules.Parse(lines,crops).SeedReturns(10,0,3));
+            foreach (string invalid in new[] {"lifeReturns 1 2","lifeReturns -1 0 1","lifeReturns 1 3 2",""})
+            {
+                lines[lives] = invalid;
+                Assert.Throws<InvalidDataException>(()=>TournamentRules.Parse(lines,crops));
+            }
+        }
+
+        [Test]
         public void EnemyMutationsUseFarmRulesAndRejectInvalidCombinations()
         {
             var poisoned = rules.Enemy(6, _ => 0).First(f => f?.Variety.Mutations.Contains(Mutation.Toxicity) == true);
@@ -41,7 +66,7 @@ namespace Farm.Tests
             {
                 foreach (string cell in new[] { "pea+unknown", "pumpkin+toxicity", "pea+predator+predator" })
                 {
-                    File.WriteAllText(path, $"round 1\n{cell} . . .");
+                    File.WriteAllText(path, $"round 1\n{cell} . . . .");
                     var error = Assert.Throws<InvalidDataException>(() => TournamentRules.Read(path, crops));
                     StringAssert.Contains(cell.Split('+')[1], error.Message);
                 }
@@ -160,9 +185,10 @@ namespace Farm.Tests
             Assert.IsFalse(run.Plant(run.Bag[0], 1));
             run.AdvanceTo(50000);
             Assert.AreEqual(2, run.Lives);
+            long firstIncome = 10 + (run.Player[0].Remaining == 0 ? slot.Variety.FertilizerPerRound : 0);
             Assert.IsTrue(run.NextRound());
             Assert.IsTrue(run.Shopping);
-            Assert.AreEqual(10, run.Funds);
+            Assert.AreEqual(firstIncome, run.Funds);
             Assert.Zero(run.Player[0].Remaining);
             Assert.IsTrue(run.Finish());
             Assert.AreEqual(1, slot.Count);
@@ -212,8 +238,17 @@ namespace Farm.Tests
                 Assert.GreaterOrEqual(teams.Max(Wins), 20, $"stage {stage}");
             }
 
-            Fighter[] Formation(params string[] rows) => string.Join(" ", rows).Split(' ')
-                .Select(id => new Fighter(crops[id])).ToArray();
+            Fighter[] Formation(params string[] rows)
+            {
+                var board = new Fighter[TournamentRules.Cells];
+                for (int row = 0; row < rows.Length; row++)
+                {
+                    var ids = rows[row].Split(' ');
+                    for (int col = 0; col < ids.Length; col++)
+                        board[row * TournamentRules.BoardSize + col] = new Fighter(crops[ids[col]]);
+                }
+                return board;
+            }
         }
 
         [TestCase(2)]
@@ -239,7 +274,7 @@ namespace Farm.Tests
                 Assert.AreEqual(19,run.Funds);
             }
             Assert.AreEqual(stage, run.Round);
-            for(int i=1;i<16;i++) run.Sell(i);
+            for(int i=1;i<run.Player.Count;i++) run.Sell(i);
             Assert.IsTrue(run.Buy(0));
             for (int lives = run.Lives - 1; lives >= 0; lives--)
             {
@@ -265,8 +300,8 @@ namespace Farm.Tests
             var field = new Field(1);
             field.ApplyLevels(new long[] { 0, 10 });
             field.RestoreProgress(0, 0, 0, 10);
-            int pick = 0;
-            run = new Tournament(field, rules, n => pick % n);
+            bool last = false;
+            run = new Tournament(field, rules, n => last ? n - 1 : 0);
             field.SetTournament(run);
             var mutant = new Variety(crops["carrot"], "gold_rush", "fertility");
             field.SeedStorage.Add(mutant, 4);
@@ -282,7 +317,7 @@ namespace Farm.Tests
             Assert.AreEqual(2, run.PersonalShop.Count(s => s != null));
             Assert.IsTrue(run.Shop.All(c => c == crops["carrot"]));
             Assert.IsTrue(run.ToggleFreeze(false));
-            pick = 1;
+            last = true;
             Assert.IsTrue(run.Reroll(true));
             Assert.AreEqual(2, run.RerollPrice);
             Assert.IsTrue(run.Reroll());
@@ -300,7 +335,7 @@ namespace Farm.Tests
             Assert.AreEqual(2, seed.Count);
             Assert.IsTrue(run.Frozen);
             Assert.IsFalse(run.PersonalFrozen);
-            pick = 0;
+            last = false;
             run.StartFight();
             run.AdvanceTo(60000);
             Assert.IsTrue(run.NextRound());
@@ -323,8 +358,8 @@ namespace Farm.Tests
             field.RestoreProgress(0, 0, 0, 10);
             var fast = new CropType("Test",1,1,1,0,battle:new AttackStats(200,100,0));
             field.BattleStorage.Add(new Variety(fast),1);
-            int choice = 0;
-            run = new Tournament(field, rules, n => n == 2 ? choice : 0);
+            bool last = false;
+            run = new Tournament(field, rules, n => last ? n - 1 : 0);
             run.Pack(field.BattleStorage.Slots.Single(), true);
             run.NextRound();
             run.Plant(run.Bag.Single(), 0);
@@ -337,7 +372,7 @@ namespace Farm.Tests
                 {
                     Assert.IsTrue(run.Buy(1));
                     Assert.IsTrue(run.ToggleFreeze(false));
-                    choice = 1;
+                    last = true;
                 }
                 if (round == 4)
                     CollectionAssert.AreEqual(new[] {"carrot","pea","carrot","carrot","pea"}.Select(id => crops[id]), run.Shop);
@@ -364,6 +399,46 @@ namespace Farm.Tests
         }
 
         [Test]
+        public void SellingOnlyPaysForMaturePlants()
+        {
+            var mature = new CropType("A", 1, 1, 1, 0, battle: new AttackStats(200, 100, 0));
+            var growing = new CropType("B", 1, 1, 1, 0, battle: new AttackStats(1, 1000, 2), battleSellPrice: 3);
+            var stock = new Storage();
+            stock.Add(new Variety(mature), 1);
+            stock.Add(new Variety(growing), 2);
+            var tournament = new Tournament(stock, rules, _ => 0, effects);
+            Assert.IsTrue(tournament.Pack(stock.Slots[0], true));
+            Assert.IsTrue(tournament.Pack(stock.Slots[1], true));
+            Assert.IsTrue(tournament.Pack(stock.Slots[1], true));
+            Assert.IsTrue(tournament.NextRound());
+            Assert.IsTrue(tournament.Plant(tournament.Bag[0], 0));
+            Assert.IsTrue(tournament.Plant(tournament.Bag[0], 1));
+            Assert.IsTrue(tournament.Plant(tournament.Bag[0], 2));
+            Assert.IsFalse(tournament.Sell(0));
+            Assert.IsFalse(tournament.Sell(1));
+            Assert.IsTrue(tournament.StartFight());
+            tournament.AdvanceTo(60000);
+            Assert.IsTrue(tournament.NextRound());
+            long funds = tournament.Funds;
+            Assert.AreEqual(1, tournament.Player[1].Remaining);
+            Assert.IsTrue(tournament.CanSell(1));
+            Assert.AreEqual(0, tournament.SellPrice(1));
+            Assert.IsTrue(tournament.Sell(1));
+            Assert.IsNull(tournament.Player[1]);
+            Assert.IsFalse(tournament.Sell(1));
+            Assert.AreEqual(funds, tournament.Funds);
+            Assert.IsTrue(tournament.StartFight());
+            tournament.AdvanceTo(60000);
+            Assert.IsTrue(tournament.NextRound());
+            funds = tournament.Funds;
+            Assert.IsTrue(tournament.CanSell(2));
+            Assert.AreEqual(3, tournament.SellPrice(2));
+            Assert.IsTrue(tournament.Sell(2));
+            Assert.AreEqual(funds + 3, tournament.Funds);
+            Assert.IsNull(tournament.Player[2]);
+        }
+
+        [Test]
         public void TournamentShopGrowthAndFarmOwnership()
         {
             var field = new Field(1) { Effects = effects };
@@ -372,7 +447,7 @@ namespace Farm.Tests
             foreach (var slot in farm.Slots) field.BattleStorage.Add(slot.Variety, slot.Count);
             farm = field.BattleStorage;
             bool choosePeas = false;
-            run = new Tournament(field, rules, n => n == 100 ? 99 : choosePeas && n == 2 ? 1 : 0);
+            run = new Tournament(field, rules, n => n == 100 || choosePeas ? n - 1 : 0);
             for (int i = 0; i < 4; i++) Assert.IsTrue(run.Pack(farm.Slots[0], true));
             Assert.IsTrue(run.Pack(farm.Slots[1], true));
             Assert.IsFalse(run.Pack(farm.Slots[0], true));
@@ -381,8 +456,9 @@ namespace Farm.Tests
             Assert.IsTrue(run.Plant(run.Bag[1], 3));
             Assert.IsTrue(run.StartFight());
             run.AdvanceTo(50000);
+            long firstIncome = 10 + (run.Player[3].Remaining == 0 ? run.Player[3].Variety.FertilizerPerRound : 0);
             Assert.IsTrue(run.NextRound());
-            Assert.AreEqual(10, run.Funds);
+            Assert.AreEqual(firstIncome, run.Funds);
             Assert.IsTrue(run.Move(3, 0));
             Assert.AreEqual(0, run.Player[0].Remaining);
             Assert.IsTrue(run.Reroll());
@@ -414,7 +490,8 @@ namespace Farm.Tests
             Assert.IsTrue(run.StartFight());
             run.AdvanceTo(2000);
             Assert.AreSame(crops["pea"], run.Player[8].Crop);
-            Assert.AreEqual(200 - 6 * crops["carrot"].Battle.Damage - 4 * crops["pea"].Battle.Damage, run.Fight.EnemyHp);
+            int mature = run.Player.Count(p => p?.Crop == crops["carrot"] && p.Remaining == 0);
+            Assert.AreEqual(200 - mature * crops["carrot"].Battle.Damage - 4 * crops["pea"].Battle.Damage, run.Fight.EnemyHp);
             run.AdvanceTo(50000);
             Assert.IsTrue(run.Fight.Won);
             Assert.IsTrue(run.NextRound());

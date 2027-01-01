@@ -10,23 +10,20 @@ namespace Farm
     {
         internal sealed class Tier
         {
-            public readonly int Unlock, Price, Slots, Seconds;
-            public Tier(int unlock, int price, int slots, int seconds) =>
-                (Unlock, Price, Slots, Seconds) = (unlock, price, slots, seconds);
+            public readonly int Unlock, Price, Slots, Seconds, Capacity;
+            public readonly bool AllPlots;
+
+            public Tier(int unlock, int price, int slots, int seconds, int capacity, bool allPlots) =>
+                (Unlock, Price, Slots, Seconds, Capacity, AllPlots) = (unlock, price, slots, seconds, capacity, allPlots);
         }
 
         public readonly Tier[] Tiers;
-        public readonly int Capacity, Mutation, Inheritance, Growth;
-        readonly int seedWeight, fruitWeight, perLevel, perMutation;
+        public readonly int Mutation, Inheritance, Growth;
+        readonly int perMutation;
 
-        public CompostRules(Tier[] tiers, int capacity, int seedWeight, int fruitWeight,
-            int perLevel, int perMutation, int mutation, int inheritance, int growth)
+        public CompostRules(Tier[] tiers, int perMutation, int mutation, int inheritance, int growth)
         {
             Tiers = tiers;
-            Capacity = capacity;
-            this.seedWeight = seedWeight;
-            this.fruitWeight = fruitWeight;
-            this.perLevel = perLevel;
             this.perMutation = perMutation;
             Mutation = mutation;
             Inheritance = inheritance;
@@ -34,8 +31,7 @@ namespace Farm
         }
 
         public long Weight(Variety plant, CompostKind kind) =>
-            (kind == CompostKind.Seed ? seedWeight : fruitWeight) +
-            (long)(plant.Crop.UnlockLevel - 1) * perLevel +
+            (kind == CompostKind.Seed ? plant.Crop.CompostSeedWeight : plant.Crop.CompostFruitWeight) +
             (long)(kind == CompostKind.Seed ? plant.Mutations.Count : plant.IsGolden ? 1 : 0) * perMutation;
     }
 
@@ -60,7 +56,7 @@ namespace Farm
         public int Level { get; private set; }
         public CompostRules.Tier Current => Level == 0 ? null : Rules.Tiers[Level - 1];
         public CompostRules.Tier Next => Rules != null && Level < Rules.Tiers.Length ? Rules.Tiers[Level] : null;
-        public bool CanBuy => Next != null && field.Level >= Next.Unlock && field.Coins >= Next.Price;
+        public bool CanBuy => Next != null && field.Level >= Next.Unlock && field.Coins >= field.ShopPrice(Next.Price);
         public int Seeds { get; private set; }
         public int Fruits { get; private set; }
 
@@ -93,7 +89,7 @@ namespace Farm
                 kind != CompostKind.Seed && kind != CompostKind.Fruit) return 0;
             var bin = bins[index];
             if (bin.Full || bin.Kind != CompostKind.None && bin.Kind != kind) return 0;
-            int space = bin.Kind == CompostKind.None ? Rules.Capacity : bin.Capacity - bin.Fill;
+            int space = bin.Kind == CompostKind.None ? Current.Capacity : bin.Capacity - bin.Fill;
             long weight = Rules.Weight(slot.Variety, kind);
             int available = kind == CompostKind.Seed ? field.Available(slot) : slot.Count;
             return Math.Min(available, 1 + (int)((space - 1) / weight));
@@ -105,7 +101,7 @@ namespace Farm
             var source = kind == CompostKind.Seed ? field.SeedStorage : field.FruitStorage;
             if (!source.TryTake(slot, count)) return false;
             var bin = bins[index];
-            if (bin.Kind == CompostKind.None) bin.Capacity = Rules.Capacity;
+            if (bin.Kind == CompostKind.None) bin.Capacity = Current.Capacity;
             bin.Kind = kind;
             bin.Fill = (int)Math.Min(bin.Capacity, bin.Fill + count * Rules.Weight(slot.Variety, kind));
             if (bin.Fill == bin.Capacity)
@@ -135,16 +131,27 @@ namespace Farm
             return true;
         }
 
+        public bool CanApply(int plot, double now) =>
+            CanApply(plot, CompostKind.Seed, now) || CanApply(plot, CompostKind.Fruit, now);
+
         public bool CanApply(int plot, CompostKind kind, double now) =>
             (kind == CompostKind.Seed && Seeds > 0 || kind == CompostKind.Fruit && Fruits > 0) &&
-            (uint)plot < field.Count && field.CompostAt(plot) == CompostKind.None && field.RemainingSeconds(plot, now) > 0;
+            (uint)plot < field.Count && CanFertilize(plot, now);
+
+        bool CanFertilize(int plot, double now) =>
+            field.CompostAt(plot) == CompostKind.None && field.RemainingSeconds(plot, now) > 0;
 
         public bool Apply(int plot, CompostKind kind, double now)
         {
             if (!CanApply(plot, kind, now)) return false;
             if (kind == CompostKind.Seed) Seeds--;
             else Fruits--;
-            field.Fertilize(plot, kind, now);
+            if (Current.AllPlots)
+            {
+                for (int i = 0; i < field.Count; i++)
+                    if (CanFertilize(i, now)) field.Fertilize(i, kind, now);
+            }
+            else field.Fertilize(plot, kind, now);
             return true;
         }
 

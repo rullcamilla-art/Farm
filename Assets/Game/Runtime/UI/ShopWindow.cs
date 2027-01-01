@@ -16,8 +16,18 @@ namespace Farm
         CropType[] products;
         Action refreshHud;
         readonly Dictionary<Storage.Slot, int> amounts = new();
+        Purchase order;
         bool buying, group;
         int selected;
+        internal RectTransform CloseTarget => (RectTransform)close.transform;
+        internal RectTransform SaleTarget => buying ? (RectTransform)sell.transform : details.TradeTarget;
+        internal RectTransform PurchaseTarget(ProduceIcon icon)
+        {
+            if (!buying) return (RectTransform)buy.transform;
+            if (products == null) return null;
+            int index = Array.FindIndex(products, crop => crop.Icon == icon);
+            return index == selected ? details.TradeTarget : list.VisibleRow(index);
+        }
 
         public void Bind(Field state, Action refresh)
         {
@@ -64,6 +74,8 @@ namespace Farm
         public void Refresh()
         {
             balance.text = field.Coins.ToString();
+            // A balance reload may change prices, unlocks and catalog order.
+            order = new Purchase();
             if (buying)
             {
                 var previous = products != null && selected < products.Length ? products[selected] : null;
@@ -71,7 +83,7 @@ namespace Farm
                 if (previous != null) selected = Array.IndexOf(products, previous);
             }
             var fruits = field.FruitStorage.Slots;
-            int count = buying ? ComposterIndex + (field.Composter.Rules == null ? 0 : 1) : fruits.Count;
+            int count = buying ? ComposterIndex + (group || field.Composter.Rules == null ? 0 : 1) : fruits.Count;
             empty.gameObject.SetActive(count == 0);
             details.gameObject.SetActive(count > 0);
             details.SetMode(buying, group);
@@ -79,7 +91,7 @@ namespace Farm
             message.text = "";
             for (int i = 0; i < count; i++)
             {
-                if (group)
+                if (group && !buying)
                 {
                     var slot = fruits[i];
                     list[i].Show(slot, false);
@@ -98,6 +110,11 @@ namespace Farm
                 else if (i == ClockIndex) list[i].ShowConsumable("Часы", Badge.Kind.Clock);
                 else if (i == BrushIndex) list[i].ShowConsumable("Кисточка", Badge.Kind.Brush);
                 else list[i].ShowProduct(products[i], field.Level);
+                if (group && Unlocked(i))
+                {
+                    int index = i;
+                    list[i].ShowPurchase(details, UnitPrice(i), value => SetPurchaseAmount(index, value));
+                }
             }
             if (group) RefreshGroup();
             else if (count > 0) Select(Math.Min(selected, count - 1));
@@ -112,6 +129,12 @@ namespace Farm
 
         void SelectAll(bool select)
         {
+            if (buying)
+            {
+                order = new Purchase();
+                RefreshPurchase();
+                return;
+            }
             amounts.Clear();
             if (select)
                 foreach (var slot in field.FruitStorage.Slots) amounts.Add(slot, slot.Count);
@@ -127,6 +150,7 @@ namespace Farm
 
         void RefreshGroup()
         {
+            if (buying) { RefreshPurchase(); return; }
             var fruits = field.FruitStorage.Slots;
             for (int i = 0; i < fruits.Count; i++)
                 list[i].SetAmount(amounts.GetValueOrDefault(fruits[i]));
@@ -135,8 +159,51 @@ namespace Farm
             message.text = amounts.Count > 0 && !valid ? "Не удалось рассчитать сумму. Уменьшите количество плодов." : "";
         }
 
+        bool Unlocked(int index) => index >= BrushIndex || products[index].UnlockLevel <= field.Level;
+
+        int UnitPrice(int index) => index == ClockIndex ? field.ShopPrice(Field.ClockPrice) :
+            index == BrushIndex ? field.ShopPrice(Field.BrushPrice) : field.ShopPrice(products[index].SeedPrice);
+
+        int PurchaseAmount(int index) => index == ClockIndex ? order.Clocks :
+            index == BrushIndex ? order.Brushes : order.Seeds.GetValueOrDefault(products[index]);
+
+        void SetPurchaseAmount(int index, int value)
+        {
+            if (!Unlocked(index)) return;
+            if (index == ClockIndex) order.Clocks = value;
+            else if (index == BrushIndex) order.Brushes = value;
+            else if (value == 0) order.Seeds.Remove(products[index]);
+            else order.Seeds[products[index]] = value;
+            RefreshPurchase();
+        }
+
+        void RefreshPurchase()
+        {
+            bool valid = field.TryPurchaseTotal(order, out long total);
+            long remaining = field.Coins - total;
+            long seedSpace = int.MaxValue - field.Seeds - order.SeedCount;
+            for (int i = 0; i <= ClockIndex; i++)
+            {
+                if (!Unlocked(i)) { list[i].SetSelected(false); continue; }
+                int amount = PurchaseAmount(i);
+                long capacity = i == ClockIndex ? int.MaxValue - field.Clocks :
+                    i == BrushIndex ? int.MaxValue - field.Brushes : seedSpace + amount;
+                long extra = Math.Max(0, remaining) / UnitPrice(i);
+                list[i].SetPurchaseAmount(amount, (int)Math.Min(capacity, amount + extra));
+            }
+            details.ShowPurchase(order.Count, total, valid);
+            message.text = remaining < 0 || field.Coins == 0 ? "Не хватает монет. Продайте плоды." :
+                $"После покупки останется монет: {remaining}";
+        }
+
         void Select(int index)
         {
+            if (group && buying)
+            {
+                if (Unlocked(index) && (PurchaseAmount(index) > 0 || list[index].CanIncrease))
+                    SetPurchaseAmount(index, PurchaseAmount(index) > 0 ? 0 : 1);
+                return;
+            }
             selected = index;
             if (group)
             {
@@ -162,17 +229,17 @@ namespace Farm
                     message.text = $"Нужен уровень фермы {c.Next.Unlock}. Собирайте урожай, чтобы получить опыт.";
                     return;
                 }
-                price = c.Next.Price;
+                price = field.ShopPrice(c.Next.Price);
             }
             else if (index == ClockIndex)
             {
                 details.ShowClock(field);
-                price = Field.ClockPrice;
+                price = field.ShopPrice(Field.ClockPrice);
             }
             else if (index == BrushIndex)
             {
                 details.ShowBrush(field);
-                price = Field.BrushPrice;
+                price = field.ShopPrice(Field.BrushPrice);
             }
             else
             {
@@ -183,10 +250,12 @@ namespace Farm
                     message.text = "Собирайте урожай, чтобы повысить уровень фермы.";
                     return;
                 }
-                price = crop.SeedPrice;
+                price = field.ShopPrice(crop.SeedPrice);
             }
             if (field.Coins < price)
                 message.text = "Не хватает монет. Продайте плоды.";
+            else if (field.CurrentLeague?.Discount > 0)
+                message.text = $"Скидка лиги {field.CurrentLeague.Discount}% учтена в цене.";
         }
 
         void Trade()
@@ -194,6 +263,15 @@ namespace Farm
             if (group)
             {
                 long coins = field.Coins;
+                if (buying)
+                {
+                    if (!field.TryBuy(order)) { RefreshPurchase(); return; }
+                    long bought = order.Count;
+                    refreshHud();
+                    Refresh();
+                    message.text = $"Куплено товаров: {bought}  •  -{coins - field.Coins}";
+                    return;
+                }
                 if (!field.TrySellFruits(amounts)) { RefreshGroup(); return; }
                 int sold = amounts.Values.Sum();
                 amounts.Clear();
@@ -214,8 +292,8 @@ namespace Farm
             if (!success) return;
             message.text = !buying ? $"Плод продан  •  +{field.Coins - before}" :
                 composter ? $"Компостер на ферме  ·  Ур. {field.Composter.Level}  ·  -{before - field.Coins}" :
-                clock ? $"Куплены часы  •  -{Field.ClockPrice}" :
-                brush ? $"Куплена кисточка  •  -{Field.BrushPrice}" : $"Куплено семя  •  -{before - field.Coins}";
+                clock ? $"Куплены часы  •  -{field.ShopPrice(Field.ClockPrice)}" :
+                brush ? $"Куплена кисточка  •  -{field.ShopPrice(Field.BrushPrice)}" : $"Куплено семя  •  -{before - field.Coins}";
         }
     }
 }

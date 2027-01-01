@@ -13,6 +13,8 @@ namespace Farm
         const float Corner = .72f;
         public const float Extent = Corner + Radius + HalfWidth;
         static readonly (Vector3 point, Vector3 outward, float distance)[] path = MakePath();
+        internal static int PointCount => path.Length - 1;
+        internal static Vector3 BedEdge(int index) => path[index].point + path[index].outward * HalfWidth;
 
         static (Vector3, Vector3, float)[] MakePath()
         {

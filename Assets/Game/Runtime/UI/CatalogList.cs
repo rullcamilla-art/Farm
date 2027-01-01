@@ -14,6 +14,15 @@ namespace Farm
 
         public StorageRow this[int index] => rows[index];
 
+        internal RectTransform VisibleRow(int index)
+        {
+            if (index < 0 || index >= rows.Count || !rows[index].gameObject.activeInHierarchy) return null;
+            var row = (RectTransform)rows[index].transform.Find("Item");
+            if (!RectTransformUtility.RectangleContainsScreenPoint(scroll.viewport, row.TransformPoint(row.rect.center)))
+                ResetScroll();
+            return row;
+        }
+
         public void Bind(Action<int> onSelect)
         {
             select = onSelect;

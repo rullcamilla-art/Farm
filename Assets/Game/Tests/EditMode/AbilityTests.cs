@@ -5,6 +5,21 @@ namespace Farm.Tests
 {
     public class AbilityTests
     {
+        [TestCase(Hit, 3, 9)]
+        [TestCase(Ignite, 3, 9)]
+        [TestCase(Armor, 12, 0)]
+        [TestCase(Counter, 12, 0)]
+        public void HandbookOddsMatchEligibleMutations(BattleAction action, int fruitChance, int attackChance)
+        {
+            var fruit = new Mutation(Mutation.Fertility, "Плодовитость", 1, 75, 1);
+            var attack = new Mutation(Mutation.Predator, "Хищник", 3, 75, 0);
+            var pool = new MutationPool(fruit, attack);
+            var crop = new CropType("Test", 1, 1, 1, 12, mutationPool: pool,
+                battle: new AttackStats(1, 1000, 0, new Ability(action, 1)));
+            Assert.AreEqual(fruitChance, pool.BaseChancePercent(crop, fruit));
+            Assert.AreEqual(attackChance, pool.BaseChancePercent(crop, attack));
+        }
+
         static Fighter Plant(BattleAction action = Hit, int power = 0, int ms = 1000, int damage = 7,
             int chance = 100, int growth = 0)
         {
@@ -164,17 +179,17 @@ namespace Farm.Tests
         [Test]
         public void BerryBonusesStackWithoutRowWrappingAndAlsoAccelerateSupport()
         {
-            var field = new Fighter[16];
+            var field = new Fighter[TournamentRules.Cells];
             field[0] = Plant(Diagonal, 25);
-            field[3] = Plant();
-            field[4] = Plant(Cross, 25);
-            field[5] = Plant(Armor, 4, 1500);
-            field[8] = Plant();
-            field[9] = Plant(Cross, 50, growth: 1);
+            field[4] = Plant();
+            field[5] = Plant(Cross, 25);
+            field[6] = Plant(Armor, 4, 1500);
+            field[10] = Plant();
+            field[11] = Plant(Cross, 50, growth: 1);
             var duel = Fight(field, new Fighter[0]);
-            Assert.AreEqual(100, duel.Player[3].Speed);
-            Assert.AreEqual(150, duel.Player[5].Speed);
-            Assert.AreEqual(125, duel.Player[8].Speed);
+            Assert.AreEqual(100, duel.Player[4].Speed);
+            Assert.AreEqual(150, duel.Player[6].Speed);
+            Assert.AreEqual(125, duel.Player[10].Speed);
             duel.AdvanceTo(999);
             Assert.Zero(duel.Player.Armor);
             Assert.AreEqual(193, duel.EnemyHp);
@@ -186,21 +201,21 @@ namespace Farm.Tests
         [Test]
         public void MixedBerriesShortenAttackIntervalAndOnlyLoseTheBlockedBonus()
         {
-            var field = new Fighter[16];
-            field[5] = Plant(ms: 1500);
-            field[6] = Plant(Cross, 25);
-            field[10] = Plant(Diagonal, 25);
+            var field = new Fighter[TournamentRules.Cells];
+            field[18] = Plant(ms: 1500);
+            field[19] = Plant(Cross, 25);
+            field[24] = Plant(Diagonal, 25);
             var duel = Fight(field, new[] { Plant(Block, 300, 1100) }, roll: 1);
-            Assert.AreEqual(1000, duel.Player[5].WaitMs);
+            Assert.AreEqual(1000, duel.Player[18].WaitMs);
             duel.AdvanceTo(999);
             Assert.AreEqual(200, duel.EnemyHp);
             duel.AdvanceTo(1000);
             Assert.AreEqual(193, duel.EnemyHp);
             duel.AdvanceTo(1100);
-            Assert.AreEqual(125, duel.Player[5].Speed);
+            Assert.AreEqual(125, duel.Player[18].Speed);
             duel.AdvanceTo(1400);
-            Assert.AreEqual(150, duel.Player[5].Speed);
-            Assert.AreEqual(650, duel.Player[5].WaitMs);
+            Assert.AreEqual(150, duel.Player[18].Speed);
+            Assert.AreEqual(650, duel.Player[18].WaitMs);
         }
 
         [Test]

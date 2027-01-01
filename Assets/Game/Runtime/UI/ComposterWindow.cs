@@ -24,8 +24,11 @@ namespace Farm
         readonly RectTransform[] bars = new RectTransform[3];
         int ready;
         double nextTick;
-        public bool IsOpen => shade;
-        static double Now => Time.realtimeSinceStartupAsDouble;
+        bool choosingFertilizer;
+        public bool HasWindow => shade;
+        public bool IsOpen => HasWindow && !choosingFertilizer;
+        internal RectTransform Entry => entry;
+        static double Now => FarmClock.Seconds;
 
         public void Bind(FarmHud owner, Field state, ShopWindow market, Font face, Camera view, Transform bed)
         {
@@ -70,7 +73,7 @@ namespace Farm
             if (Now < nextTick) return;
             nextTick = Now + .25;
             int count = ReadyCount();
-            sign.text = hud.CompostTool != None ? "Отмена" : count > 0 ? $"Готово · {count}" : "Компостер";
+            sign.text = count > 0 ? $"Готово · {count}" : "Компостер";
         }
 
         int ReadyCount()
@@ -83,20 +86,57 @@ namespace Farm
 
         void Open()
         {
-            bool cancel = hud.CompostTool != None;
+            if (HasWindow) return;
             hud.CancelTool();
             nextTick = 0;
-            if (cancel || IsOpen) return;
-            shade = Box(transform, "Compost", 0, 0, 0, 0, new Color32(19,38,25,170), 0, Shape.Flat, true);
+            OpenShade("Compost");
+            SelectBin(selected);
+        }
+
+        void OpenShade(string name)
+        {
+            shade = Box(transform, name, 0, 0, 0, 0, new Color32(19,38,25,170), 0, Shape.Flat, true);
             shade.anchorMin = Vector2.zero;
             shade.anchorMax = Vector2.one;
-            SelectBin(selected);
+        }
+
+        internal void ChooseFertilizer(int plot)
+        {
+            double now = Now;
+            if (HasWindow || !machine.CanApply(plot, now)) return;
+            choosingFertilizer = true;
+            OpenShade("Fertilizer");
+            panel = Box(shade, "Panel", 0, 0, 580, 320, Cream, 30);
+            var plant = field.PlantedAt(plot);
+            bool allPlots = machine.Current.AllPlots;
+            if (!allPlots) Produce(panel, plant, -230, 93, 65);
+            Label(panel, allPlots ? "Все грядки" : plant.Crop.Name, -17, 114, 322, 38, 29, Ink);
+            Label(panel, "Выберите перегной", -17, 80, 322, 33, 22, Pine);
+            ActionButton(panel, "Close", "×", 239, 109, 49, 48, Toast, Close);
+            Option(Seed, 9, machine.Seeds);
+            Option(Fruit, -94, machine.Fruits);
+            Fit();
+
+            void Option(CompostKind kind, int y, int count)
+            {
+                var row = Box(panel, $"Stock{kind}", 0, y, 520, 92, StockColor(kind), 17, Shape.Flat);
+                Label(row, StockTitle(kind, count), -85, 21, 308, 32, 21, Ink, TextAnchor.MiddleLeft);
+                Label(row, Effect(kind), -85, -17, 308, 46, 17, Pine, TextAnchor.MiddleLeft);
+                ActionButton(row, kind.ToString(), "Внести", 176, 0, 128, 51, Green, () =>
+                {
+                    bool applied = machine.Apply(plot, kind, Now);
+                    Close();
+                    string success = allPlots ? "Перегной внесён на все подходящие грядки" : "Перегной внесён";
+                    hud.BalanceStatus(applied ? success : "Растение уже нельзя удобрить");
+                }, machine.CanApply(plot, kind, now));
+            }
         }
 
         public void Close()
         {
             Remove(shade);
             shade = panel = scroll = null;
+            choosingFertilizer = false;
             nextTick = 0;
         }
 
@@ -115,9 +155,9 @@ namespace Farm
 
         void Update()
         {
-            if (!IsOpen) return;
+            if (!HasWindow) return;
             Fit();
-            if (Now < nextTick) return;
+            if (choosingFertilizer || Now < nextTick) return;
             if (ready != ReadyCount()) Refresh();
             else UpdateTimers();
         }
@@ -125,7 +165,7 @@ namespace Farm
         void Fit()
         {
             var size = ((RectTransform)transform).rect.size;
-            panel.localScale = Vector3.one * Mathf.Min(1, size.x/1030, size.y/704);
+            panel.localScale = Vector3.one * Mathf.Min(1, size.x/(panel.rect.width + 30), size.y/(panel.rect.height + 30));
         }
 
         void UpdateTimers()
@@ -154,7 +194,7 @@ namespace Farm
             Label(panel, $"Компостер  ·  Ур. {machine.Level}", -278, 286, 380, 52, 33, Ink);
             Label(panel, $"Цикл {TimeLeft(machine.Current.Seconds)}   ·   1 порция", 42, 285, 250, 40, 20, Pine);
             if (machine.Next != null)
-                ActionButton(panel, "Upgrade", $"Улучшить · {machine.Next.Price} мон.", 275, 286, 212, 48, Honey,
+                ActionButton(panel, "Upgrade", $"Улучшить · {field.ShopPrice(machine.Next.Price)} мон.", 275, 286, 212, 48, Honey,
                     () => { Close(); shop.OpenComposter(); });
             else Label(panel, "Макс. уровень", 275, 286, 210, 40, 20, Pine);
             ActionButton(panel, "Close", "×", 440, 286, 52, 50, Toast, Close);
@@ -169,7 +209,10 @@ namespace Farm
             DrawSource();
             DrawStock(Seed, -235, machine.Seeds);
             DrawStock(Fruit, 235, machine.Fruits);
-            Label(panel, "На растущее растение можно внести только одну порцию перегноя.", 0, -302, 940, 34, 18, Pine);
+            string instruction = machine.Current.AllPlots
+                ? "Нажмите на растущее растение. Одна порция удобрит все подходящие грядки."
+                : "Нажмите на растущее растение на ферме, чтобы внести одну порцию.";
+            Label(panel, instruction, 0, -302, 940, 34, 18, Pine);
             UpdateTimers();
         }
 
@@ -194,7 +237,7 @@ namespace Farm
                 });
                 return;
             }
-            int capacity = bin.Kind == None ? machine.Rules.Capacity : bin.Capacity;
+            int capacity = bin.Kind == None ? machine.Current.Capacity : bin.Capacity;
             timers[i] = Label(row, $"Вес  {bin.Fill} / {capacity}", 0, -3, 308, 27, 18, Pine, TextAnchor.MiddleLeft);
             Box(row, "Track", 0, -30, 308, 12, Hex(0xB39362), 6, Shape.Flat);
             float width = Mathf.Max(10, 308f * bin.Fill/capacity);
@@ -255,19 +298,18 @@ namespace Farm
 
         void DrawStock(CompostKind kind, int x, int count)
         {
-            var rules = machine.Rules;
-            bool seed = kind == Seed;
-            var area = Box(panel, "Stock" + kind, x, -215, 460, 116, seed ? Hex(0xD6E99A) : Hex(0xFFDC97), 18, Shape.Flat);
-            string type = seed ? "семян" : "плодов";
-            Label(area, $"Перегной из {type}  × {count}", -67, 25, 300, 34, 21, Ink, TextAnchor.MiddleLeft);
-            string effect = seed ? $"Мутация +{rules.Mutation} п. п.\nили наследование +{rules.Inheritance} п. п." :
-                $"Время роста -{rules.Growth}%\nот полного срока";
-            Label(area, effect, -68, -17, 295, 52, 17, Pine, TextAnchor.MiddleLeft);
-            ActionButton(area, "Apply", "Внести", 151, 0, 126, 54, Green, () =>
-            {
-                Close();
-                hud.SelectCompost(kind);
-            }, count > 0);
+            var area = Box(panel, "Stock" + kind, x, -215, 460, 116, StockColor(kind), 18, Shape.Flat);
+            Label(area, StockTitle(kind, count), 0, 25, 400, 34, 21, Ink);
+            Label(area, Effect(kind), 0, -17, 400, 52, 17, Pine);
         }
+
+        static Color32 StockColor(CompostKind kind) => kind == Seed ? Hex(0xD6E99A) : Hex(0xFFDC97);
+
+        static string StockTitle(CompostKind kind, int count) =>
+            $"Перегной из {(kind == Seed ? "семян" : "плодов")}  × {count}";
+
+        string Effect(CompostKind kind) => kind == Seed
+            ? $"Мутация +{machine.Rules.Mutation} п. п.\nили наследование +{machine.Rules.Inheritance} п. п."
+            : $"Время роста -{machine.Rules.Growth}%\nот полного срока";
     }
 }

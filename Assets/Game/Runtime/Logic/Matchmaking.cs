@@ -32,7 +32,7 @@ namespace Farm
                         return null;
                     Variety plant;
                     try { plant = bed.item.Resolve(crops); }
-                    catch (InvalidDataException) { return null; }
+                    catch (Exception ex) when (ex is InvalidDataException || ex is NotSupportedException) { return null; }
                     if (plant.Crop.Battle == null || bed.age > plant.Crop.Battle.Growth ||
                         plant.Mutations.Any(id => !plant.Crop.CanInherit(id))) return null;
                     board[bed.cell] = new Fighter(plant, bed.age);
@@ -43,9 +43,10 @@ namespace Farm
 
         public string id = Guid.NewGuid().ToString("N");
         public int rating = InitialRating;
+        public int leagueAwards;
         public List<string> recent = new();
         public List<Snapshot> boards = new();
-        public bool Valid => Guid.TryParseExact(id, "N", out _) && rating >= 0 &&
+        public bool Valid => Guid.TryParseExact(id, "N", out _) && rating >= 0 && (leagueAwards & ~31) == 0 &&
             recent != null && recent.Count <= HistoryLimit && boards != null && boards.Count <= PerRound * Rounds;
 
         public void Record(Snapshot snapshot)
@@ -77,14 +78,24 @@ namespace Farm
         int opponentDifference;
         // A reserve board contributes zero difference, but still counts as a round.
         public int OpponentBonus => Round == 0 ? 0 : Math.Clamp(
-            (int)Math.Round(opponentDifference / (25.0 * Round), MidpointRounding.AwayFromZero), -6, 6);
-        public int RoundPoints => 4 * (Round - Rounds / 2);
+            (int)Math.Round(opponentDifference / (25.0 * Round), MidpointRounding.AwayFromZero),
+            -MaxOpponentBonus, MaxOpponentBonus);
+        public int RoundPoints => RatingPoints(Round);
         public int LifeBonus => WonTournament ? 5 * Lives : 0;
 
-        void Settle(int change)
+        internal double GrowthMinutes { get; private set; }
+        internal Storage LeagueSeeds { get; } = new();
+
+        void Settle(int change, bool completed = false)
         {
             if (field == null) return;
             field.Profile.rating = (int)Math.Clamp((long)StartRating + change, 0, int.MaxValue);
+            if (completed && field.CurrentLeague != null)
+            {
+                GrowthMinutes = field.CurrentLeague.Minutes * Round;
+                field.AdvanceFarm(GrowthMinutes, FarmClock.Seconds);
+                field.GrantLeagueSeeds(LeagueSeeds);
+            }
             field.HasChanges = true;
         }
 
@@ -95,7 +106,7 @@ namespace Farm
             field.Profile.Record(new TournamentProfile.Snapshot
             {
                 runId = runId, round = Round, rating = StartRating, balance = TournamentProfile.BalanceVersion,
-                utcTicks = DateTime.UtcNow.Ticks, beds = Board(Player, Rules.Ids)
+                utcTicks = FarmClock.UtcNow().Ticks, beds = Board(Player, Rules.Ids)
             });
         }
 

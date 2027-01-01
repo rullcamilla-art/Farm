@@ -35,15 +35,25 @@ namespace Farm
         public IEnumerable<string> Ids => byId.Keys;
         public Mutation Find(string id) => byId.TryGetValue(id, out var entry) ? entry : null;
 
+        int EligibleWeight(bool attacks) => attacks ? totalWeight : supportWeight;
+
+        // Per seed from an unmutated plant, before any compost bonus.
+        internal double BaseChancePercent(CropType crop, Mutation mutation, int leagueBonus = 0)
+        {
+            bool attacks = crop.Battle?.Ability.Attacks == true;
+            if (!attacks && mutation.RequiresAttack) return 0;
+            return (double)Math.Min(100, crop.MutationChance + leagueBonus) * mutation.Weight / EligibleWeight(attacks);
+        }
+
         public Variety CreateSeed(Variety plant, Func<int, int> roll) => CreateSeed(plant, roll, null);
 
-        internal Variety CreateSeed(Variety plant, Func<int, int> roll, CompostRules compost)
+        internal Variety CreateSeed(Variety plant, Func<int, int> roll, CompostRules compost, int leagueBonus = 0)
         {
             var seed = Inherit(plant, roll, compost?.Inheritance ?? 0);
             int bonus = plant.Mutations.Count == 0 ? compost?.Mutation ?? 0 : 0;
-            if (roll(100) >= Math.Min(100, seed.Crop.MutationChance + bonus)) return seed;
+            if (roll(100) >= Math.Min(100, seed.Crop.MutationChance + leagueBonus + bonus)) return seed;
             bool attacks = seed.Crop.Battle?.Ability.Attacks == true;
-            int weight = attacks ? totalWeight : supportWeight;
+            int weight = EligibleWeight(attacks);
             if (weight == 0) return seed;
             int choice = roll(weight);
             foreach (var entry in entries)

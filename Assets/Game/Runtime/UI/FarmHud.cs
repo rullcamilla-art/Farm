@@ -17,30 +17,47 @@ namespace Farm
         [SerializeField] ShopWindow shop;
         Field state;
         Badge[] harvestMarkers;
+        Badge[] plotLocks;
+        MaterialPropertyBlock lockedSoil;
         Button brush, clock;
         Badge levelBar;
         Text levelLabel;
         TournamentWindow tournament;
         ComposterWindow composter;
-        internal CompostKind CompostTool { get; private set; }
-        internal void BindComposter(Camera view, Transform bed)
+        TelevisionWindow television;
+        DailyRewardWindow rewards;
+        HandbookWindow handbook;
+        LevelWindow levels;
+        LeagueWindow leagues;
+        FarmTutorial tutorial;
+        internal void BindTutorial(Camera view, Transform[] beds)
+        {
+            if (!state.TutorialEnabled) return;
+            tutorial = gameObject.AddComponent<FarmTutorial>();
+            tutorial.Bind(this, state, hint.font, view, beds, storage, shop, tournament, composter,
+                (RectTransform)openShop.transform, (RectTransform)brush.transform, (RectTransform)clock.transform);
+        }
+
+        internal bool AllowsPlot(int plot) => !state.Guided || tutorial && tutorial.AllowsPlot(plot);
+        internal bool WindowOpenForTutorial => WindowOpen;
+        internal void BindBuildings(Camera view, Transform bed)
         {
             composter = gameObject.AddComponent<ComposterWindow>();
             composter.Bind(this, state, shop, hint.font, view, bed);
+            television = gameObject.AddComponent<TelevisionWindow>();
+            television.Bind(this, state, hint.font, view, bed);
         }
 
-        internal void SelectCompost(CompostKind kind)
+        internal void ChooseFertilizer(int plot)
         {
-            CancelTool();
-            noticeUntil = 0;
-            CompostTool = kind;
+            if (!WindowOpen && !InTournament) composter.ChooseFertilizer(plot);
         }
         public bool InTournament => tournament && tournament.IsOpen;
 
-        public void BindTournament(System.Collections.Generic.IReadOnlyDictionary<string, CropType> crops)
+        public void BindTournament(System.Func<TournamentRules> rules)
         {
             tournament = gameObject.AddComponent<TournamentWindow>();
-            tournament.Bind(this, state, crops, hint.font);
+            tournament.Bind(this, state, rules, hint.font);
         }
         enum Tool { None, Brush, Clock }
         Tool tool;
@@ -56,6 +73,9 @@ namespace Farm
             state = field;
             CreateLevelBar();
             harvestMarkers = new Badge[field.Count];
+            plotLocks = new Badge[field.Count];
+            lockedSoil = new MaterialPropertyBlock();
+            lockedSoil.SetFloat("_Dim", .82f);
             brush = CreateTool("Brush", -420, Tool.Brush, out brushLabel, out brushCount);
             clock = CreateTool("Clock", -196, Tool.Clock, out clockLabel, out clockCount);
             CancelTool();
@@ -67,6 +87,12 @@ namespace Farm
             hint.resizeTextMaxSize = hint.fontSize;
             storage.Bind(plant, field);
             shop.Bind(state, Refresh);
+            rewards = gameObject.AddComponent<DailyRewardWindow>();
+            rewards.Bind(this, state, hint.font, openSeeds.targetGraphic.rectTransform);
+            handbook = gameObject.AddComponent<HandbookWindow>();
+            handbook.Bind(this, state, hint.font, openShop.targetGraphic.rectTransform);
+            leagues = gameObject.AddComponent<LeagueWindow>();
+            leagues.Bind(this, state, hint.font, openShop.targetGraphic.rectTransform);
             openShop.onClick.AddListener(CancelTool);
             openSeeds.onClick.AddListener(CancelTool);
             openFruits.onClick.AddListener(CancelTool);
@@ -99,6 +125,17 @@ namespace Farm
             levelLabel.resizeTextForBestFit = true;
             levelLabel.fontSize = levelLabel.resizeTextMaxSize = 19;
             levelLabel.resizeTextMinSize = 11;
+            levelLabel.raycastTarget = false;
+            levels = gameObject.AddComponent<LevelWindow>();
+            var button = levelBar.gameObject.AddComponent<Button>();
+            button.targetGraphic = levelBar;
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+            button.onClick.AddListener(() =>
+            {
+                if (WindowOpen || InTournament || state.Guided) return;
+                CancelTool();
+                levels.Open(state, hint.font);
+            });
         }
 
         Button CreateTool(string name, float x, Tool action, out Text label, out Text count)
@@ -135,7 +172,6 @@ namespace Farm
 
         void SetTool(Tool active)
         {
-            CompostTool = CompostKind.None;
             tool = active;
             FirstParent = -1;
             brush.GetComponent<Badge>().SetKind(Crossing ? Badge.Kind.ActiveBrush : Badge.Kind.Brush);
@@ -147,11 +183,38 @@ namespace Farm
 
         public bool CanSelect(int plot, double now)
         {
-            if (CompostTool != CompostKind.None) return state.Composter.CanApply(plot, CompostTool, now);
+            if (state.IsLocked(plot)) return false;
             if (UsingClock) return state.CanUseClock(plot, now);
             if (!Crossing) return true;
             return FirstParent < 0 ? state.HasPartner(plot, now)
                 : FirstParent == plot || state.CanCross(FirstParent, plot, now);
+        }
+
+        internal void UpdatePlotLock(int plot, Camera camera, Transform bed)
+        {
+            var marker = plotLocks[plot];
+            bool locked = state.IsLocked(plot);
+            if (locked && !marker)
+            {
+                marker = new GameObject($"PlotLock{plot}", typeof(RectTransform), typeof(Badge)).GetComponent<Badge>();
+                plotLocks[plot] = marker;
+                marker.SetKind(Badge.Kind.PlotLock);
+                marker.raycastTarget = false;
+                marker.transform.SetParent(transform, false);
+                marker.transform.SetAsFirstSibling();
+                marker.rectTransform.sizeDelta = new Vector2(32, 36);
+                marker.gameObject.SetActive(false);
+            }
+            if (!marker) return;
+            if (marker.gameObject.activeSelf != locked)
+            {
+                bed.GetComponent<MeshRenderer>().SetPropertyBlock(locked ? lockedSoil : null);
+                marker.gameObject.SetActive(locked);
+            }
+            if (!locked) return;
+            marker.transform.position = camera.WorldToScreenPoint(bed.position);
+            float pixels = camera.pixelHeight / (2 * camera.orthographicSize);
+            marker.transform.localScale = Vector3.one * (pixels / (78 * transform.lossyScale.y));
         }
 
         public void ShowHarvestMarker(int plot, Camera camera, CropView plant)
@@ -197,6 +260,7 @@ namespace Farm
             seeds.text = state.Seeds.ToString();
             harvest.text = state.Harvest.ToString();
             coins.text = state.Coins.ToString();
+            leagues.Refresh();
             levelLabel.text = state.AtMaxLevel ? $"Ур. {state.Level}  ·  Максимум" :
                 $"Ур. {state.Level}  ·  {state.LevelProgress}/{state.LevelCost} опыта";
             levelBar.SetProgress(state.AtMaxLevel ? 1 : (float)state.LevelProgress / state.LevelCost);
@@ -211,7 +275,18 @@ namespace Farm
             clockLabel.text = UsingClock ? "Отмена" : state.Clocks > 0 ? "Ускорить" : "Часы";
         }
 
-        public void ChooseSeed(int plot) => storage.Show(state.SeedStorage, true, plot);
+        public void ChooseSeed(int plot)
+        {
+            if (state.CanPlant(plot)) storage.Show(state.SeedStorage, true, plot);
+        }
+
+        string PlotRequirement(int plot) => $"Грядка откроется на уровне {state.PlotUnlockLevel(plot)}";
+
+        internal void ShowPlotRequirement(int plot)
+        {
+            notice = PlotRequirement(plot);
+            noticeUntil = FarmClock.Seconds + 2;
+        }
         public void ShowHarvest(HarvestResult result)
         {
             var unlocked = state.Crops.Where(c => c.UnlockLevel > result.PreviousLevel && c.UnlockLevel <= result.Level)
@@ -219,8 +294,18 @@ namespace Farm
             int? unlock = state.Composter.Next?.Unlock;
             if (unlock > result.PreviousLevel && unlock <= result.Level)
                 unlocked = unlocked.Append(state.Composter.Level == 0 ? "Компостер" : "Улучшение компостера");
-            storage.ShowHarvest(result, string.Join(", ", unlocked));
+            int total = state.OpenPlotsAt(result.Level);
+            int added = total - state.OpenPlotsAt(result.PreviousLevel);
+            storage.ShowHarvest(result, string.Join(", ", unlocked), added > 0 ? $"+{added} грядок · Всего {total}" : "");
         }
+        internal void StartupError(string message)
+        {
+            hint.transform.parent.gameObject.SetActive(true);
+            hint.transform.parent.SetAsLastSibling();
+            hint.resizeTextForBestFit = true;
+            hint.text = message;
+        }
+
         public void BalanceStatus(string message, bool error = false)
         {
             notice = message;
@@ -231,6 +316,10 @@ namespace Farm
             {
                 storage.RefreshBalance();
                 composter?.Refresh();
+                television?.Refresh();
+                rewards?.Refresh();
+                handbook?.Refresh();
+                levels?.Refresh();
                 if (shop.gameObject.activeSelf) shop.Refresh();
             }
         }
@@ -239,15 +328,27 @@ namespace Farm
             CancelTool();
             tournament?.CloseBattleStorage();
             composter?.Close();
+            television?.Close();
+            rewards?.Close();
+            handbook?.Close();
+            levels?.Close();
+            leagues?.Close();
             storage.gameObject.SetActive(false);
             shop.gameObject.SetActive(false);
         }
 
         bool WindowOpen => storage.gameObject.activeSelf || shop.gameObject.activeSelf ||
-            tournament && tournament.StorageOpen || composter && composter.IsOpen;
+            tournament && tournament.StorageOpen || composter && composter.HasWindow ||
+            television && television.IsOpen || rewards && rewards.IsOpen || handbook && handbook.IsOpen ||
+            levels && levels.IsOpen || leagues && leagues.IsOpen;
 
         public bool BlocksField(Vector2 position) => WindowOpen || InTournament || tournament.Hit(position) ||
+            tutorial && tutorial.Hit(position) ||
             composter.Hit(position) ||
+            television.Hit(position) ||
+            rewards.Hit(position) ||
+            handbook.Hit(position) ||
+            leagues.Hit(position) ||
             RectTransformUtility.RectangleContainsScreenPoint(levelBar.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(brush.targetGraphic.rectTransform, position) ||
             RectTransformUtility.RectangleContainsScreenPoint(clock.targetGraphic.rectTransform, position) ||
@@ -266,28 +367,23 @@ namespace Farm
         {
             tournament.ShowEntry(!WindowOpen);
             composter.ShowEntry(!WindowOpen);
+            television.ShowEntry(!WindowOpen && !field.Guided);
+            rewards.ShowEntry(!WindowOpen && !field.Guided);
+            handbook.ShowEntry(!WindowOpen && !field.Guided);
+            leagues.ShowEntry(!WindowOpen && !field.Guided);
             brush.gameObject.SetActive(!WindowOpen);
             clock.gameObject.SetActive(!WindowOpen);
             bool showingNotice = now < noticeUntil;
-            hint.transform.parent.gameObject.SetActive(showingNotice || !WindowOpen);
+            hint.transform.parent.gameObject.SetActive(showingNotice || !WindowOpen && !field.Guided);
             if (showingNotice)
             {
                 hint.text = notice;
                 return;
             }
             if (WindowOpen) return;
-            if (CompostTool != CompostKind.None)
+            if (hovered >= 0 && field.IsLocked(hovered))
             {
-                if (hovered < 0 || field.IsEmpty(hovered)) hint.text = "Выберите растущее растение";
-                else if (field.CompostAt(hovered) != CompostKind.None) hint.text = "Перегной уже внесён";
-                else if (field.Progress(hovered, now) >= 1) hint.text = "Растение уже созрело";
-                else
-                {
-                    var rules = field.Composter.Rules;
-                    hint.text = CompostTool == CompostKind.Fruit ? $"Время роста -{rules.Growth}%" :
-                        field.PlantedAt(hovered).Mutations.Count == 0 ? $"Мутация +{rules.Mutation} п. п." :
-                        $"Наследование +{rules.Inheritance} п. п.";
-                }
+                hint.text = PlotRequirement(hovered);
                 return;
             }
             if (UsingClock)
@@ -315,13 +411,15 @@ namespace Farm
                     $"До созревания {FormatGrowthTime(remaining)}";
                 if (field.CompostAt(hovered) != CompostKind.None)
                     action += field.CompostAt(hovered) == CompostKind.Seed ? "\nПерегной из семян" : "\nПерегной из плодов";
+                else if (field.Composter.CanApply(hovered, now))
+                    action += "\nНажмите, чтобы удобрить";
                 hint.text = plant.Mutations.Count == 0 ? action : $"{plant.MutationNames}\n{action}";
                 return;
             }
             if (field.Seeds > 0)
             {
                 for (int i = 0; i < field.Count; i++)
-                    if (field.IsEmpty(i))
+                    if (field.CanPlant(i))
                     {
                         hint.text = "Нажмите на грядку, чтобы посадить";
                         return;

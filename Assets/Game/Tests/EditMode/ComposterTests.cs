@@ -10,19 +10,21 @@ namespace Farm.Tests
     public class ComposterTests
     {
         static readonly CompostRules Rules = new(new[] {
-            new CompostRules.Tier(2, 100, 1, 300),
-            new CompostRules.Tier(3, 250, 2, 240),
-            new CompostRules.Tier(3, 500, 3, 180)
-        }, 12, 2, 2, 1, 3, 20, 20, 30);
+            new CompostRules.Tier(2, 100, 1, 300, 12, false),
+            new CompostRules.Tier(4, 250, 2, 240, 12, false),
+            new CompostRules.Tier(6, 500, 3, 180, 12, false),
+            new CompostRules.Tier(8, 900, 3, 180, 9, false),
+            new CompostRules.Tier(10, 1500, 3, 180, 9, true)
+        }, 3, 20, 20, 30);
 
-        readonly CropType crop = new("A", 1000, 1, 1, 5, unlockLevel: 2,
+        readonly CropType crop = new("A", 1000, 1, 1, 5, unlockLevel: 2, compostSeedWeight: 3, compostFruitWeight: 3,
             mutationPool: new MutationPool(new Mutation(Mutation.Fertility, "More", 1, 75, 1),
                 new Mutation(Mutation.GoldRush, "Gold", 1, 75, 0, 2)));
 
         Field Create()
         {
             var field = new Field(3, _ => 0);
-            field.ApplyLevels(new long[] { 0, 10, 30 });
+            field.ApplyLevels(new long[] { 0, 10, 20, 25, 28, 30, 40, 50, 60, 70 });
             field.Composter.Configure(Rules);
             return field;
         }
@@ -170,22 +172,91 @@ namespace Farm.Tests
             Assert.IsTrue(field.TryHarvest(0, 1000, out var second));
             Assert.IsEmpty(second.Seeds[0].Variety.Mutations);
             Assert.Throws<InvalidDataException>(() => Restore(json.Replace("\"composterLevel\":1", "\"composterLevel\":-1")));
-            var old = Restore(json.Replace("\"version\":5", "\"version\":3"));
+            var old = Restore(FarmSaveTests.Legacy(json, 3));
             Assert.AreEqual(0, old.Composter.Level);
             Assert.AreEqual(None, old.CompostAt(0));
             Assert.AreEqual(1, old.Seeds);
         }
 
         [Test]
-        public void InvalidBalanceDoesNotLoad()
+        public void LowerThresholdStartsNewBatchesWithLessWeight()
+        {
+            var field = Create();
+            field.RestoreProgress(1750, 0, 0, 50);
+            for (int i = 0; i < 3; i++) Assert.IsTrue(field.TryBuyComposter());
+            var machine = field.Composter;
+            field.SeedStorage.Add(new Variety(crop), 7);
+            var slot = field.SeedStorage.Slots[0];
+            Assert.IsTrue(machine.Load(0, Seed, slot, 1, 0));
+            Assert.IsTrue(field.TryBuyComposter());
+            Assert.AreEqual(12, machine.Bins[0].Capacity);
+            Assert.IsTrue(machine.Load(0, Seed, slot, 2, 1));
+            Assert.IsFalse(machine.Bins[0].Full);
+            Assert.AreEqual(3, machine.LoadLimit(1, Seed, slot));
+            Assert.IsTrue(machine.Load(1, Seed, slot, 3, 1));
+            Assert.AreEqual(9, machine.Bins[1].Capacity);
+            Assert.AreEqual(180, machine.Bins[1].Duration);
+            Assert.IsTrue(machine.Collect(1, 181));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void MaxLevelUsesOnePortionAcrossEligiblePlantsAndSavesTheResult(bool useFruit)
+        {
+            Field Farm()
+            {
+                var state = new Field(5);
+                state.Composter.Configure(Rules);
+                return state;
+            }
+            var field = Farm();
+            var machine = field.Composter;
+            machine.Restore(5, 2, 2, Array.Empty<FarmSnapshot.Batch>(), 0, 0);
+            var kind = useFruit ? Fruit : Seed;
+            var priorKind = useFruit ? Seed : Fruit;
+            var plain = new Variety(crop);
+            field.Place(0, plain, 0);
+            field.Place(1, plain, 10);
+            field.Place(2, plain, 0, priorKind);
+            field.PlaceRipe(3, plain);
+            Assert.IsFalse(machine.Apply(4, kind, 100));
+            Assert.IsTrue(machine.Apply(1, kind, 100));
+            Assert.IsFalse(machine.Apply(0, kind, 100));
+
+            var utc = DateTime.UtcNow;
+            var json = FarmSnapshot.Capture(field, new Dictionary<CropType, string> { [crop] = "a" }, 100, utc);
+            field = FarmSnapshot.Restore(json, Farm, new Dictionary<string, CropType> { ["a"] = crop }, 100, utc, null);
+            Assert.AreEqual(5, field.Composter.Level);
+            Assert.AreEqual(useFruit ? 2 : 1, field.Composter.Seeds);
+            Assert.AreEqual(useFruit ? 1 : 2, field.Composter.Fruits);
+            Assert.AreEqual(kind, field.CompostAt(0));
+            Assert.AreEqual(kind, field.CompostAt(1));
+            Assert.AreEqual(priorKind, field.CompostAt(2));
+            Assert.AreEqual(None, field.CompostAt(3));
+            Assert.IsTrue(field.IsEmpty(4));
+            Assert.AreEqual(useFruit ? 600 : 900, field.RemainingSeconds(0, 100), .001);
+            Assert.AreEqual(useFruit ? 610 : 910, field.RemainingSeconds(1, 100), .001);
+        }
+
+        [TestCase("| base |", "| bad |", false)]
+        [TestCase("| 2 | 9 |", "| 2 | 8 |", false)]
+        [TestCase("| 4 | 14 | 900 | 3 | 180 | 9 |", "| 4 | 14 | 900 | 3 | 180 | 0 |", false)]
+        [TestCase("| 30 |", "| 101 |", true)]
+        public void InvalidBalanceDoesNotLoad(string value, string replacement, bool isHumus)
         {
             var folder = Directory.CreateDirectory(Path.Combine("Temp", Guid.NewGuid().ToString("N")));
             try
             {
-                string file = Path.Combine(folder.FullName, BalanceTables.ComposterFile);
-                var table = File.ReadAllText(Path.Combine(Application.streamingAssetsPath, BalanceTables.ComposterFile));
-                File.WriteAllText(file, table.Replace("| base |", "| bad |"));
-                Assert.Throws<InvalidDataException>(() => BalanceTables.ReadComposter(folder.FullName, 14));
+                string vault = BalanceTables.DirectoryFor(Application.dataPath, true);
+                foreach (string name in new[] { BalanceTables.ComposterFile, BalanceTables.HumusFile })
+                    File.Copy(Path.Combine(vault, name), Path.Combine(folder.FullName, name));
+                string file = isHumus ? BalanceTables.HumusFile : BalanceTables.ComposterFile;
+                string path = Path.Combine(folder.FullName, file);
+                var table = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(path), " +", " ");
+                StringAssert.Contains(value, table);
+                File.WriteAllText(path, table.Replace(value, replacement));
+                var error = Assert.Throws<InvalidDataException>(() => BalanceTables.ReadComposter(folder.FullName, 17));
+                StringAssert.Contains(file, error.Message);
             }
             finally { folder.Delete(true); }
         }

@@ -1381,9 +1381,9 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 6a2e28d0248f4d28929531f3a9d35e60, type: 2}
   startingPlants:
   - crop: {fileID: 11400000, guid: 60cee55804c49e0418147bbf99a4e04b, type: 2}
-    plot: 9
+    plot: 4
   - crop: {fileID: 11400000, guid: 60cee55804c49e0418147bbf99a4e04b, type: 2}
-    plot: 6
+    plot: 1
   hud: {fileID: 2117677402}
   beds:
   - {fileID: 993994010}

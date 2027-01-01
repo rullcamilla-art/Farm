@@ -6,7 +6,7 @@ namespace Farm
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class Badge : MaskableGraphic
     {
-        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent, Level, Clock, ActiveClock, Ring, Composter }
+        public enum Kind { Seed, Crop, Hint, Wallet, Coin, Shop, Harvest, Brush, ActiveBrush, Parent, SelectedParent, Level, Clock, ActiveClock, Ring, Composter, PlotLock }
         [SerializeField] Kind kind;
         ProduceIcon produce;
         [SerializeField] RawImage portrait;
@@ -114,6 +114,21 @@ namespace Farm
             Rect rect = GetPixelAdjustedRect();
             Vector2 size = rect.size * .5f;
             Vector2 center = rect.center;
+            if (kind == Kind.PlotLock)
+            {
+                var ink = new Color32(73, 45, 28, 255);
+                var brass = new Color32(247, 204, 124, 255);
+                var shackle = center + Vector2.up * 6;
+                Oval(shackle, new(11, 12), 0, ink);
+                Oval(shackle, new(9, 10), 0, brass);
+                Oval(shackle, new(5, 6), 0, ink);
+                var body = center + Vector2.down * 5;
+                Rounded(body, new(15, 11), ink);
+                Rounded(body, new(13, 9), brass);
+                Oval(body + Vector2.up * 2, new(3, 3), 0, ink);
+                Oval(body + Vector2.down * 2, new(1.6f, 3), 0, ink);
+                return;
+            }
             if (kind == Kind.Ring)
             {
                 MutationRing(mesh, center, size.y - 1);

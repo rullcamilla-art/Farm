@@ -35,6 +35,56 @@ namespace Farm.Tests
         }
 
         [UnityTest]
+        public IEnumerator ChangingFightSpeedKeepsElapsedTimeContinuous()
+        {
+            yield return SceneManager.LoadSceneAsync("Farm");
+            yield return null;
+            var field = Object.FindAnyObjectByType<FarmController>().State;
+            var window = Object.FindAnyObjectByType<TournamentWindow>();
+            field.BattleStorage.Add(new Variety(field.Crops.Single(c => c.Icon == ProduceIcon.Pea)), 1);
+            var previous = InputSystem.settings.backgroundBehavior;
+            float previousCapture = Time.captureDeltaTime;
+            mouse = InputSystem.AddDevice<Mouse>();
+            const string speedPanel = Root+"Fighting/Speed/";
+            try
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                Time.captureDeltaTime = .02f;
+                yield return Click("FarmHUD/Tournament");
+                yield return Click(Pack+"Seed0/Plus");
+                yield return Click(Pack+"Enter");
+                yield return Click(Bed+0);
+                yield return Click(Plan+"Fight");
+                var fight = window.Run.Fight;
+                Color Tint(int speed) => GameObject.Find(speedPanel+"Speed"+speed).GetComponent<GardenGraphic>().color;
+                var active = Tint(1);
+                foreach (int speed in new[] { 1, 5, 2, 3, 1 })
+                {
+                    if (Tint(speed) != active)
+                    {
+                        int before = fight.ElapsedMs;
+                        double began = Time.timeAsDouble;
+                        yield return Click(speedPanel+"Speed"+speed);
+                        int passed = fight.ElapsedMs-before;
+                        Assert.That(passed, Is.InRange(1, (int)((Time.timeAsDouble-began)*5000)+2));
+                        Assert.AreEqual(active, Tint(speed));
+                    }
+                    int elapsed = fight.ElapsedMs;
+                    double start = Time.timeAsDouble;
+                    for (int i=0;i<10;i++) yield return null;
+                    Assert.That(fight.ElapsedMs-elapsed,
+                        Is.EqualTo((Time.timeAsDouble-start)*speed*1000).Within(2));
+                }
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.settings.backgroundBehavior = previous;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BerrySelectionShowsRangeAndCombinedSpeedBeforeAndDuringCombat()
         {
             yield return SceneManager.LoadSceneAsync("Farm");
@@ -50,15 +100,28 @@ namespace Farm.Tests
             for (int i=0;i<3;i++) Press(Pack+"Seed"+i+"/Plus");
             Press(Pack+"Enter");
             Press(Bed+0);
+            Press(Bed+7);
             Press(Bed+6);
-            Press(Bed+5);
-            var soil = Tint(5);
+            while (window.Run.Player[0].Remaining > 0 || window.Run.Player[7].Remaining > 0)
+            {
+                Press(Plan+"Fight");
+                float speed = Time.timeScale;
+                try
+                {
+                    Time.timeScale = 30;
+                    yield return new WaitUntil(() => window.Run.Phase == BattlePhase.Result);
+                }
+                finally { Time.timeScale = speed; }
+                Press(Dialog+"Continue");
+                yield return null;
+            }
+            var soil = Tint(6);
             Press(Bed+0);
             yield return null;
-            var highlight = Tint(5);
+            var highlight = Tint(6);
             Assert.AreNotEqual(soil,highlight);
             Assert.AreNotEqual(Tint(0),highlight);
-            var bonus = GameObject.Find(Bed+"5/Status/Label").GetComponent<Text>();
+            var bonus = GameObject.Find(Bed+"6/Status/Label").GetComponent<Text>();
             void CheckBonus()
             {
                 Assert.IsTrue(bonus.isActiveAndEnabled);
@@ -66,30 +129,30 @@ namespace Farm.Tests
             }
             CheckBonus();
             void CheckRange(params int[] cells) =>
-                CollectionAssert.AreEqual(cells,Enumerable.Range(0,16).Where(i => Tint(i)==highlight));
-            CheckRange(5);
-            Press(Bed+10);
+                CollectionAssert.AreEqual(cells,Enumerable.Range(0,TournamentRules.Cells).Where(i => Tint(i)==highlight));
+            CheckRange(6);
+            Press(Bed+12);
             yield return null;
             CheckRange();
             Assert.IsFalse(bonus.isActiveAndEnabled);
-            Press(Bed+10);
-            CheckRange(5,7,13,15);
-            Press(Bed+10);
-            Press(Bed+5);
+            Press(Bed+12);
+            CheckRange(6,8,16,18);
+            Press(Bed+12);
+            Press(Bed+6);
             yield return null;
             CheckRange();
             CheckBonus();
             Assert.IsTrue(GameObject.Find(Plan+"Details").GetComponentsInChildren<Text>()
                 .Any(t => t.text.Contains($"Раз в {0.8:0.###} с")));
-            Press(Bed+5);
             Press(Bed+6);
+            Press(Bed+7);
             yield return null;
-            CheckRange(2,5,7); // The raspberry at 10 has no timer to speed up.
+            CheckRange(2,6,8); // The raspberry at 12 has no timer to speed up.
             CheckBonus();
             Press(Plan+"Fight");
             CheckRange();
             CheckBonus();
-            Assert.AreEqual(800,window.Run.Fight.Player[5].WaitMs);
+            Assert.AreEqual(800,window.Run.Fight.Player[6].WaitMs);
         }
 
         [UnityTest]
@@ -124,8 +187,8 @@ namespace Farm.Tests
                 yield return null;
                 yield return Click(bag+content+"Slot4");
                 Assert.AreEqual(0,List(bag).verticalNormalizedPosition,.01f);
-                yield return Click(Bed+0);
-                Assert.AreSame(field.Crops[7],window.Run.Player[0].Crop);
+                yield return Click(Bed+24);
+                Assert.AreSame(field.Crops[7],window.Run.Player[24].Crop);
                 Assert.AreEqual(1,List(bag).verticalNormalizedPosition,.01f);
             }
             finally
@@ -142,11 +205,17 @@ namespace Farm.Tests
             yield return null;
             var field = Object.FindAnyObjectByType<FarmController>().State;
             var window = Object.FindAnyObjectByType<TournamentWindow>();
-            var fast = new CropType("Тест",1,1,1,0,battle:new AttackStats(200,100,0));
+            var pea = field.Crops.Single(c=>c.Icon==ProduceIcon.Pea);
+            var fast = new CropType(pea.Name,1,1,1,0,pea.Icon,battle:new AttackStats(200,100,0),art:pea.Art);
             field.BattleStorage.Add(new Variety(fast),1);
+            var gold = new Variety(field.Crops.Single(c=>c.Icon==ProduceIcon.Carrot),Mutation.GoldRush);
+            field.BattleStorage.Add(gold,2);
+            var previous = InputSystem.settings.backgroundBehavior;
+            mouse = InputSystem.AddDevice<Mouse>();
             void Press(string path) => GameObject.Find(path).GetComponent<Button>().onClick.Invoke();
             try
             {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 Press("FarmHUD/Tournament");
                 Press(Pack+"Seed0/Plus");
                 Press(Pack+"Enter");
@@ -154,7 +223,12 @@ namespace Farm.Tests
                 for (int round=1;round<=10;round++)
                 {
                     Assert.AreEqual(round,window.Run.Round);
-                    if (round==10) fast.ApplyBalance(field.Crops.Single(c=>c.Icon==ProduceIcon.Cabbage));
+                    if (round==2)
+                    {
+                        Assert.IsTrue(window.Run.Buy(0,true));
+                        Assert.IsTrue(window.Run.Buy(1,true));
+                    }
+                    if (round==10) fast.ApplyBalance(pea);
                     Press(Plan+"Fight");
                     Time.timeScale=20;
                     yield return new WaitUntil(()=>window.Run.Phase==BattlePhase.Result);
@@ -167,10 +241,34 @@ namespace Farm.Tests
                 Assert.AreEqual(1030,field.Rating);
                 Assert.IsTrue(GameObject.Find(Dialog.TrimEnd('/')).GetComponentsInChildren<Text>()
                     .Any(label=>label.text=="Победа в турнире!"));
-                Press(Dialog+"Return");
+                yield return Click(Dialog+"Return");
+                const string refund = Root+"Modal/Refund/";
+                Assert.AreEqual(3,window.Run.ReturnLimit);
+                Assert.IsFalse(GameObject.Find(refund+"Confirm").GetComponent<Button>().interactable);
+                yield return Click(refund+"Seed1/Plus");
+                Assert.AreEqual(1,window.Run.ReturnCount);
+                yield return Click(refund+"Seed1/Minus");
+                Assert.Zero(window.Run.ReturnCount);
+                yield return Click(refund+"Seed1/Plus");
+                yield return Click(refund+"Back");
+                yield return Click(Dialog+"Return");
+                Assert.AreEqual(1,window.Run.ReturnCount);
+                yield return Click(refund+"Seed0/Plus");
+                yield return Click(refund+"Seed1/Plus");
+                Assert.AreEqual(3,window.Run.ReturnCount);
+                Assert.IsTrue(GameObject.Find(refund+"Confirm").GetComponent<Button>().interactable);
+                Assert.Zero(field.BattleStorage.Total);
+                yield return Click(refund+"Confirm");
                 Assert.IsNull(field.CurrentTournament);
+                Assert.AreEqual(3,field.BattleStorage.Total);
+                Assert.AreEqual(2,field.BattleStorage.Slots.Single(s=>s.Variety.Matches(gold)).Count);
             }
-            finally { Time.timeScale=1; }
+            finally
+            {
+                Time.timeScale=1;
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.settings.backgroundBehavior=previous;
+            }
         }
 
         [UnityTest]
@@ -192,7 +290,7 @@ namespace Farm.Tests
                 Assert.IsTrue(window.StorageOpen);
                 const string storage = "FarmHUD/Transfer/Panel/";
                 yield return Click(storage+"Close");
-                field.SeedStorage.Add(new Variety(field.PlantedAt(9).Crop),5);
+                field.SeedStorage.Add(new Variety(field.PlantedAt(4).Crop),5);
                 var cabbage = field.Crops.Single(c => c.Icon == ProduceIcon.Cabbage);
                 var mutant = new Variety(cabbage,"fertility","overexpression");
                 field.SeedStorage.Add(mutant,2);
@@ -272,11 +370,19 @@ namespace Farm.Tests
                 Assert.AreEqual(1,window.Run.Packed);
                 yield return Click(Bed+12);
                 yield return Click(Bed+12);
-                Assert.AreEqual($"Продать за {offer.BattleSellPrice}",
+                Assert.Greater(window.Run.Player[12].Remaining, 0);
+                Assert.AreEqual("Продать за 0", GameObject.Find(Plan+"Details/Sell").GetComponentInChildren<Text>().text);
+                yield return Click(Plan+"Details/Sell");
+                Assert.AreEqual(9 - offer.BattleBuyPrice, window.Run.Funds);
+                Assert.IsNull(window.Run.Player[12]);
+                yield return Click(Bed+0);
+                var plant = window.Run.Player[0];
+                int salePrice = plant.Remaining == 0 ? plant.Crop.BattleSellPrice : 0;
+                Assert.AreEqual($"Продать за {salePrice}",
                     GameObject.Find(Plan+"Details/Sell").GetComponentInChildren<Text>().text);
                 yield return Click(Plan+"Details/Sell");
-                Assert.AreEqual(9 - offer.BattleBuyPrice + offer.BattleSellPrice, window.Run.Funds);
-                Assert.IsNull(window.Run.Player[12]);
+                Assert.AreEqual(9 - offer.BattleBuyPrice + salePrice, window.Run.Funds);
+                Assert.IsNull(window.Run.Player[0]);
                 yield return Click(Plan+"Shop/Personal");
                 yield return Click(Plan+"Shop/Buy"+mutantIndex);
                 Assert.AreSame(mutant,window.Run.Bag.Single().Variety);
@@ -290,7 +396,7 @@ namespace Farm.Tests
                 Assert.AreSame(field,controller.State);
                 Assert.AreEqual(1,field.BattleStorage.Total);
                 Assert.AreEqual(0,field.Harvest);
-                Assert.IsNotNull(field.PlantedAt(9));
+                Assert.IsNotNull(field.PlantedAt(4));
                 field.BattleStorage.Add(mutant,1);
                 yield return Click("FarmHUD/Tournament");
                 yield return Click(Pack+"Seed1/Plus");

@@ -16,7 +16,11 @@ namespace Farm
         public int FruitPrice { get; private set; }
         public int BattleBuyPrice { get; private set; }
         public int BattleSellPrice { get; private set; }
+        internal int BattlePool { get; private set; }
         public int UnlockLevel { get; private set; }
+        internal int DailyWeight { get; private set; }
+        internal int CompostSeedWeight { get; private set; }
+        internal int CompostFruitWeight { get; private set; }
         public int HarvestExperience { get; private set; }
         public AttackStats Battle { get; private set; }
         public MutationPool MutationPool { get; private set; }
@@ -27,7 +31,8 @@ namespace Farm
         public CropType(string name, double growthSeconds, int seedYield, int cropYield, int mutationChance,
             ProduceIcon icon = default, MutationPool mutationPool = null, int seedPrice = 1, int fruitPrice = 1,
             AttackStats battle = null, CropArt art = null, int unlockLevel = 1, int harvestExperience = 1,
-            int battleBuyPrice = 2, int battleSellPrice = 1)
+            int battleBuyPrice = 2, int battleSellPrice = 1, int dailyWeight = 1,
+            int compostSeedWeight = 2, int compostFruitWeight = 2, int battlePool = 12)
         {
             if (!(growthSeconds > 0) || double.IsInfinity(growthSeconds))
                 throw new ArgumentOutOfRangeException(nameof(growthSeconds));
@@ -39,9 +44,17 @@ namespace Farm
                 throw new ArgumentException("Prices must be positive.");
             if (battleBuyPrice < 1 || battleSellPrice < 0)
                 throw new ArgumentException("Invalid battle shop prices.");
+            if (battlePool < 0) throw new ArgumentOutOfRangeException(nameof(battlePool));
+            BattlePool = battlePool;
             if (unlockLevel < 1 || harvestExperience < 1)
                 throw new ArgumentException("Unlock level and harvest experience must be positive.");
             UnlockLevel = unlockLevel;
+            if (dailyWeight < 0) throw new ArgumentOutOfRangeException(nameof(dailyWeight));
+            DailyWeight = dailyWeight;
+            if (compostSeedWeight < 1 || compostFruitWeight < 1)
+                throw new ArgumentException("Compost weights must be positive.");
+            CompostSeedWeight = compostSeedWeight;
+            CompostFruitWeight = compostFruitWeight;
             HarvestExperience = harvestExperience;
             SeedPrice = seedPrice;
             Battle = battle;
@@ -68,11 +81,15 @@ namespace Farm
             MutationChance = next.MutationChance;
             SeedPrice = next.SeedPrice;
             UnlockLevel = next.UnlockLevel;
+            DailyWeight = next.DailyWeight;
+            CompostSeedWeight = next.CompostSeedWeight;
+            CompostFruitWeight = next.CompostFruitWeight;
             HarvestExperience = next.HarvestExperience;
             Battle = next.Battle;
             FruitPrice = next.FruitPrice;
             BattleBuyPrice = next.BattleBuyPrice;
             BattleSellPrice = next.BattleSellPrice;
+            BattlePool = next.BattlePool;
             MutationPool = next.MutationPool;
         }
     }

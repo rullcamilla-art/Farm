@@ -26,6 +26,18 @@ namespace Farm
         string plantLabel;
         bool isSeed;
         int plot;
+        bool harvestHasMutation;
+        internal bool IsReceipt => gameObject.activeSelf && storage == null;
+        internal bool IsPlanting => gameObject.activeSelf && storage != null && isSeed && plot >= 0;
+        internal bool ShowsMutation => gameObject.activeSelf && (IsReceipt ? harvestHasMutation :
+            isSeed && rows != null && rows.Any(row => row.Variety.Mutations.Count > 0));
+        internal RectTransform ConfirmTarget => (RectTransform)confirm.transform;
+
+        internal RectTransform PlantTarget(ProduceIcon crop)
+        {
+            if (selected?.Variety.Crop.Icon == crop) return ConfirmTarget;
+            return rows == null ? null : list.VisibleRow(Array.FindIndex(rows, row => row.Variety.Crop.Icon == crop));
+        }
 
         public void Bind(Action<int, Storage.Slot> onPlant, Field farm)
         {
@@ -76,9 +88,10 @@ namespace Farm
             list.ResetScroll();
         }
 
-        public void ShowHarvest(HarvestResult result, string unlocked = "")
+        public void ShowHarvest(HarvestResult result, string unlocked = "", string expansion = "")
         {
             storage = null;
+            harvestHasMutation = result.Seeds.Any(slot => slot.Variety.Mutations.Count > 0);
             confirm.interactable = true;
             title.text = result.IsCross ? "Скрещивание" : "Урожай собран";
             confirmLabel.text = "Хорошо";
@@ -89,7 +102,10 @@ namespace Farm
             experience.text = $"+{result.ExperienceGained} опыта";
             if (levelUp) experience.text += $"  ·  Уровень {result.Level}";
             if (unlocked.Length > 0) experience.text += $"\nВ магазине  ·  {unlocked}";
-            float space = result.ExperienceGained == 0 ? 0 : unlocked.Length > 0 ? 64 : 36;
+            if (expansion.Length > 0) experience.text += $"\n{expansion}";
+            float space = result.ExperienceGained == 0 ? 0 : 36;
+            if (unlocked.Length > 0) space += 28;
+            if (expansion.Length > 0) space += 28;
             experience.gameObject.SetActive(space > 0);
             experience.rectTransform.sizeDelta = new Vector2(496, space);
             panel.sizeDelta = new Vector2(554, 186 + height + space);
@@ -140,7 +156,7 @@ namespace Farm
                 growth.text = FarmHud.FormatGrowthTime(crop.GrowthSeconds);
                 fruits.text = variety.FruitYield.ToString();
                 seeds.text = variety.SeedYield.ToString();
-                chance.text = $"{crop.MutationChance}%";
+                chance.text = $"{field.MutationChance(crop)}%";
             }
             else
             {

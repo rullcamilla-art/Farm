@@ -9,6 +9,8 @@ namespace Farm
     {
         RectTransform stockEntry, shade, stockPanel, farmList, battleList;
         public bool StorageOpen => shade;
+        internal RectTransform TransferTarget { get; private set; }
+        internal RectTransform EnterTarget => (RectTransform)stockPanel.Find("Enter");
 
         void OpenBattleStorage()
         {
@@ -31,6 +33,7 @@ namespace Farm
         void DrawStorage()
         {
             Remove(stockPanel);
+            TransferTarget = null;
             stockPanel = Box(shade,"Panel",0,0,1020,668,Cream,32);
             FitStorage();
             Label(stockPanel,"Боевое хранилище",0,286,670,52,34,Ink);
@@ -81,8 +84,13 @@ namespace Farm
                     hud.Refresh();
                     DrawStorage();
                 }
-                ActionButton(row,"One",toBattle ? "В бой" : "Назад",100,0,84,46,toBattle ? Green : Toast,()=>Move(1),free>0);
-                ActionButton(row,"All","Все",178,0,60,46,Honey,()=>Move(free),free>0);
+                var one = ActionButton(row,"One",toBattle ? "В бой" : "Назад",100,0,84,46,toBattle ? Green : Toast,()=>Move(1),free>0);
+                var all = ActionButton(row,"All","Все",178,0,60,46,Honey,()=>Move(free),free>0);
+                if (field.Guided && toBattle && !TransferTarget)
+                {
+                    int needed = field.TrainingNeed(plant.Crop.Icon);
+                    if (needed > 0) TransferTarget = free <= needed ? all : one;
+                }
             }
         }
     }

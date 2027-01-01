@@ -10,6 +10,7 @@ namespace Farm
         [SerializeField] Badge icon;
         [SerializeField] Text caption, stock, price, label, description;
         [SerializeField] Button trade;
+        internal RectTransform TradeTarget => trade.interactable ? (RectTransform)trade.transform : null;
 
         Button mode, all, clear;
         Text unit;
@@ -48,14 +49,17 @@ namespace Farm
 
         public void SetMode(bool buying, bool group)
         {
-            mode.gameObject.SetActive(!buying);
             mode.GetComponentInChildren<Text>(true).text = group ? "По одному" : "Выбрать несколько";
-            all.gameObject.SetActive(group);
+            all.gameObject.SetActive(group && !buying);
             clear.gameObject.SetActive(group);
+            ((RectTransform)clear.transform).anchoredPosition = new Vector2(buying ? 0 : 79, -151);
             icon.gameObject.SetActive(!group);
-            description.gameObject.SetActive(buying);
-            caption.rectTransform.anchoredPosition = new Vector2(0, group ? -22 : -104);
-            stock.rectTransform.anchoredPosition = new Vector2(0, group ? -74 : -142);
+            icon.rectTransform.localScale = Vector3.one * (buying ? 1f : 1.55f);
+            icon.rectTransform.anchoredPosition = new Vector2(0, buying ? -9 : -18);
+            description.gameObject.SetActive(buying && !group);
+            description.rectTransform.anchoredPosition = new Vector2(0, -126);
+            caption.rectTransform.anchoredPosition = new Vector2(0, group ? -22 : buying ? -61 : -104);
+            stock.rectTransform.anchoredPosition = new Vector2(0, group ? -74 : buying ? -98 : -142);
             unit.text = group ? "Итого" : "Цена за штуку";
         }
 
@@ -65,6 +69,13 @@ namespace Farm
             all.interactable = amount < available;
             clear.interactable = amount > 0;
             Show($"Выбрано {amount} из {available}", total, "Продать выбранное", valid);
+        }
+
+        internal void ShowPurchase(long amount, long total, bool valid)
+        {
+            caption.text = "Групповая покупка";
+            clear.interactable = amount > 0;
+            Show($"Выбрано товаров: {amount}", total, "Купить выбранное", valid);
         }
 
         public void ShowSeed(Field field, CropType crop)
@@ -77,7 +88,7 @@ namespace Farm
             caption.text = crop.Name;
             description.text = $"Рост {FarmHud.FormatGrowthTime(crop.GrowthSeconds)}  ·  Плодов {crop.CropYield}\n+{crop.HarvestExperience} опыта за сбор";
             string action = field.Level < crop.UnlockLevel ? $"С уровня {crop.UnlockLevel}" : "Купить";
-            Show($"Обычных семян: {amount}", crop.SeedPrice, action, field.CanBuySeed(crop));
+            Show($"Обычных семян: {amount}", field.ShopPrice(crop.SeedPrice), action, field.CanBuySeed(crop));
         }
 
         public void ShowFruit(Storage.Slot slot)
@@ -96,7 +107,7 @@ namespace Farm
             icon.SetKind(Badge.Kind.Brush);
             caption.text = "Кисточка";
             description.text = "Для скрещивания растений\nодного вида с мутациями";
-            Show($"В запасе: {field.Brushes}", Field.BrushPrice, "Купить", field.CanBuyBrush);
+            Show($"В запасе: {field.Brushes}", field.ShopPrice(Field.BrushPrice), "Купить", field.CanBuyBrush);
         }
 
         public void ShowComposter(Field field)
@@ -105,11 +116,12 @@ namespace Farm
             var tier = c.Next ?? c.Current;
             icon.SetKind(Badge.Kind.Composter);
             caption.text = "Компостер";
-            description.text = "Из семян и плодов делает перегной\nдля мутаций или быстрого роста";
+            description.text = $"Вес для старта: {tier.Capacity}\n" +
+                (tier.AllPlots ? "Одна порция на все грядки" : "Одна порция на одну грядку");
             string action = c.Next == null ? "Макс. уровень" : field.Level < tier.Unlock ? $"С уровня {tier.Unlock}" :
                 c.Level == 0 ? "Купить" : $"Улучшить до ур. {c.Level + 1}";
             Show($"Отсеков {tier.Slots}  ·  Цикл {FarmHud.FormatGrowthTime(tier.Seconds)}",
-                tier.Price, action, c.CanBuy);
+                field.ShopPrice(tier.Price), action, c.CanBuy);
             unit.text = c.Next == null ? "Уже куплен" : c.Level == 0 ? "Цена" : "Улучшение";
             if (c.Next == null) price.text = "";
             coin.gameObject.SetActive(c.Next != null);
@@ -121,7 +133,7 @@ namespace Farm
             icon.SetKind(Badge.Kind.Clock);
             caption.text = "Часы";
             description.text = $"Сокращают время роста\nодного растения на {Field.ClockMinutes} мин";
-            Show($"В запасе: {field.Clocks}", Field.ClockPrice, "Купить", field.CanBuyClock);
+            Show($"В запасе: {field.Clocks}", field.ShopPrice(Field.ClockPrice), "Купить", field.CanBuyClock);
         }
 
         void Show(string quantity, long cost, string action, bool available)

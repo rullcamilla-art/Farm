@@ -7,7 +7,7 @@ namespace Farm
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class GardenGraphic : MaskableGraphic
     {
-        public enum Shape { Panel, Flat, Plot, Carrot, Cabbage, Medal, Sun, Leaf, Heart, Sack, Flower, Meadow }
+        public enum Shape { Panel, Flat, Plot, Carrot, Cabbage, Medal, Sun, Leaf, Heart, Sack, Flower, Meadow, League }
         public Shape shape;
         public float radius = 14;
         public int variant;
@@ -117,6 +117,9 @@ namespace Farm
                         Oval(i*10,-5,1.5f,15,-i*43,0xD6F46A);
                     }
                     break;
+                case Shape.League:
+                    DrawLeague((LeagueIcon)variant);
+                    break;
                 case Shape.Medal:
                     Triangle(-12,3,-24,-30,0,-20,0xA73916);
                     Triangle(12,3,24,-30,0,-20,0xD14722);
@@ -163,6 +166,96 @@ namespace Farm
                     Oval(0,0,12,12,0,0xFFAC18);
                     break;
             }
+        }
+
+        void DrawLeague(LeagueIcon icon)
+        {
+            Oval(0,-23,23,5,0,new Color32(98,49,10,52));
+            if (icon == LeagueIcon.Seed)
+            {
+                Triangle(-11,11,21,24,14,-10,0x713C20);
+                Oval(-2,-2,18,24,-39,0x713C20);
+                Triangle(-9,9,17,20,11,-8,0xE69642);
+                Oval(-2,-2,15,21,-39,0xBF6429);
+                Oval(-4,1,13,19,-39,0xE69642);
+                Oval(-9,6,4,10,-39,0xFFE294);
+                Oval(6,-6,2,11,-39,0x91481B);
+                return;
+            }
+            if (icon == LeagueIcon.Harvest)
+            {
+                // Three gilded ears bound with a red ribbon.
+                for (int ear = -1; ear <= 1; ear++)
+                {
+                    float angle = -ear * 26;
+                    var rotation = Quaternion.Euler(0,0,angle);
+                    void Grain(float x, float y, float tilt)
+                    {
+                        Vector2 p = rotation * new Vector2(x,y);
+                        p.y -= 16;
+                        Oval(p.x,p.y,5,8,angle+tilt,0x8B430D);
+                        Oval(p.x,p.y+.5f,3.8f,6.6f,angle+tilt,0xFFB91C);
+                        Oval(p.x-1,p.y+2,1.9f,4,angle+tilt,0xFFF596);
+                    }
+                    Oval(ear*6,-12,2.7f,17,angle,0xB06110);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        Grain(-4,14+i*8,35);
+                        Grain(4,14+i*8,-35);
+                    }
+                    Grain(0,39,0);
+                }
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Oval(side*8,-15,10,6,side*16,0x982D19);
+                    Oval(side*8,-14,8,4,side*16,0xFF6D32);
+                }
+                Oval(0,-15,5,6,0,0xB93621);
+                Oval(-1,-13,3,3,0,0xFFB84C);
+                return;
+            }
+
+            bool sprout = icon == LeagueIcon.Sprout;
+            Oval(0,-6,4,20,0,0x28552C);
+            Oval(-1,-6,1.7f,18,0,0x9ED536);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side*13, y = sprout ? 10+side*4 : -12;
+                float angle = side*36;
+                Oval(x,y,17,9,angle,0x255633);
+                Oval(x,y+1,15,7,angle,side < 0 ? 0x7FC936 : 0xA3DA3D);
+                Oval(x,y+1,12,1.4f,angle,0xE5F692);
+            }
+            if (sprout)
+            {
+                Oval(0,-22,19,6,0,0x734423);
+                Oval(-2,-20,13,4,0,0xB87238);
+                return;
+            }
+            if (icon == LeagueIcon.Bud)
+            {
+                Oval(0,11,15,19,0,0x9D3343);
+                Oval(0,12,12,16,0,0xFF687B);
+                Oval(-4,16,5,9,-18,0xFFBCAB);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Oval(side*8,1,7,14,-side*42,0x2F642B);
+                    Oval(side*8,2,5,12,-side*42,0x84C834);
+                }
+                return;
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                float angle = i*60;
+                float x = Mathf.Cos(angle*Mathf.Deg2Rad)*14;
+                float y = 8+Mathf.Sin(angle*Mathf.Deg2Rad)*14;
+                Oval(x,y,11,9,angle,0xAC344D);
+                Oval(x,y+.5f,9,7,angle,0xFF8390);
+                Oval(x*1.17f,y+2,4,2.5f,angle,0xFFE1CF);
+            }
+            Oval(0,8,11,11,0,0xAB501C);
+            Oval(0,9,9,9,0,0xFFC52D);
+            Oval(-3,12,4,3,20,0xFFF395);
         }
 
         void DrawMutationFrame(float w, float h)

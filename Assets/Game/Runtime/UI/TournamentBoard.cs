@@ -47,13 +47,16 @@ namespace Farm
                     }
                     Icon(frame,Shape.Flower,x+Mathf.Sign(x)*10,y,25);
                 }
+                const float center = (BoardSize-1)*.5f;
+                const float scale = 296f / (BoardSize*74);
                 for (int cell=0;cell<Cells;cell++)
                 {
                     int index = cell;
-                    float x=(cell%4-1.5f)*74, y=(1.5f-cell/4)*72;
+                    float x=(cell%BoardSize-center)*74*scale, y=(center-cell/BoardSize)*72*scale;
                     var bed = new Bed();
                     beds[side*Cells+cell] = bed;
                     bed.Root = Box(frame,"Bed"+cell,x,y,70,68,Hex(0xB96C3D),12,Shape.Plot,ally);
+                    bed.Root.localScale = Vector3.one * scale;
                     bed.Root.GetComponent<GardenGraphic>().variant=cell+side;
                     if (ally) Listen(bed.Root,()=>ClickCell(index));
                 }
@@ -172,10 +175,10 @@ namespace Farm
             RefreshBeds(preview);
             var left=Box(controls,"Round",-346,224,288,231,Cream,26);
             Icon(left,Shape.Medal,0,94,83);
-            Label(left,$"Раунд {Run.Round} из {Rounds}",0,27,250,42,28,Ink);
-            for(int i=1;i<=Rounds;i++)
+            Label(left,$"Раунд {Run.Round} из {Run.RoundLimit}",0,27,250,42,28,Ink);
+            for(int i=1;i<=Run.RoundLimit;i++)
             {
-                float x=(i-(Rounds+1)*.5f)*24;
+                float x=(i-(Run.RoundLimit+1)*.5f)*24;
                 Box(left,"Stage"+i,x,-14,20,14,i==Run.Round ? Honey : i<Run.Round ? Pine : Toast,6,Shape.Flat);
             }
             ShowLives(left,-66);
@@ -197,17 +200,19 @@ namespace Farm
             string hint=active!=null ? "Выберите другую грядку, чтобы переместить растение" :
                 chosen!=null ? "Нажмите на свободную грядку на нижнем поле" :
                 "Нажмите на растение, чтобы изменить расстановку";
-            if (active==null && chosen!=null && crop.Battle.Growth > Rounds-Run.Round)
+            if (active==null && chosen!=null && crop.Battle.Growth > Run.RoundLimit-Run.Round)
                 hint="До конца турнира это растение не успеет вырасти";
+            bool selling=Run.CanSell(selectedCell);
+            if (selling && active.Remaining>0) hint+=$"\nДо созревания: {active.Remaining} р.";
             Label(detail,hint,0,-49,253,56,17,Ink);
-            if (active!=null && Run.Shopping)
-                ActionButton(detail,"Sell",$"Продать за {crop.BattleSellPrice}",0,-102,225,45,Honey,()=>{
-                    Run.Sell(selectedCell); selectedCell=-1; Plan();
+            if (selling)
+                ActionButton(detail,"Sell",$"Продать за {Run.SellPrice(selectedCell)}",0,-102,225,45,Honey,()=>{
+                    if (Run.Sell(selectedCell)) { selectedCell=-1; Plan(); }
                 });
             else
                 Label(detail,active?.Remaining>0 ? $"До созревания: {active.Remaining} р." : $"Засуха через {DroughtStart} с",0,-102,252,31,17,Pine);
             ActionButton(controls,"Fight","Начать бой",-346,-251,288,65,Green,StartFight,Run.Player.Any(p=>p!=null));
-            ActionButton(controls,"Exit","На ферму",-346,-327,213,50,Cream,ConfirmLeave);
+            if (!Run.Training) ActionButton(controls,"Exit","На ферму",-346,-327,213,50,Cream,ConfirmLeave);
             BagPanel();
             if (Run.Shopping) ShopPanel();
             else
@@ -258,13 +263,14 @@ namespace Farm
             }
             Tab(false,"Случайные",-65,Run.Frozen);
             Tab(true,"Мои семена",65,Run.PersonalFrozen);
-            bool empty=ownShop && !Run.HasStock;
+            bool empty=ownShop ? !Run.HasStock : !Run.HasRandomStock;
             if (empty)
-                Label(shop,"Нет свободных семян в боевом запасе.",0,-7,238,108,21,Pine);
+                Label(shop,ownShop ? "Нет свободных семян в боевом запасе." : "Все доступные семена раскуплены.",0,-7,238,108,21,Pine);
             int count=Run.Shop.Count;
-            int visible=ownShop ? Run.PersonalShop.Count(s=>s!=null) : count;
+            int visible=ownShop ? Run.PersonalShop.Count(s=>s!=null) : Run.Shop.Count(c=>c!=null);
             if (!empty && visible==0)
-                Label(shop,"Обновите магазин, чтобы увидеть семена из запаса.",0,-7,238,108,20,Pine);
+                Label(shop,ownShop ? "Обновите магазин, чтобы увидеть семена из запаса." :
+                    "Обновите магазин, чтобы увидеть новые семена.",0,-7,238,108,20,Pine);
             int step=Math.Min(56,262/Math.Max(1,visible));
             int row=0;
             for (int i=0;!empty && i<count;i++)
@@ -272,14 +278,9 @@ namespace Farm
                 int index=i;
                 var plant=ownShop ? Run.PersonalShop[i]?.Variety :
                     Run.Shop[i]==null ? null : new Variety(Run.Shop[i]);
-                if (ownShop && plant==null) continue;
+                if (plant==null) continue;
                 float y=visible<4 ? 87-row*step : -10+((visible-1)*.5f-row)*step;
                 row++;
-                if (plant==null)
-                {
-                    Label(shop,"Куплено",0,y,224,35,17,Hex(0x967547));
-                    continue;
-                }
                 var crop=plant.Crop;
                 Produce(shop,plant,-105,y,Math.Min(48,step-2));
                 bool mutant=plant.Mutations.Count>0;
@@ -304,7 +305,7 @@ namespace Farm
                 });
                 ActionButton(shop,"Buy"+i,$"+  {price}",90,y,72,38,Honey,Buy,Run.Funds>=price);
             }
-            if (!empty && visible>0 && visible<4)
+            if (ownShop && !empty && visible>0 && visible<4)
                 Label(shop,"При покупке семя списывается из боевого запаса.",0,-98,232,72,17,Pine);
             ActionButton(shop,"Reroll",$"Обновить · {Run.RerollPrice}",-65,-173,126,48,Toast,
                 ()=>{Run.Reroll(ownShop);Plan();},!empty && Run.Funds>=Run.RerollPrice);
@@ -320,9 +321,23 @@ namespace Farm
             ShowFight();
         }
 
+        double FightTime(double now) => elapsedAtSpeedChange + (now-speedChangedAt)*1000*fightSpeed;
+
+        void ChangeFightSpeed(int speed, RectTransform panel)
+        {
+            if (Run?.Phase != BattlePhase.Fighting || speed == fightSpeed) return;
+            double now=Time.timeAsDouble;
+            elapsedAtSpeedChange=Math.Max(Run.Fight.ElapsedMs,FightTime(now));
+            speedChangedAt=now;
+            panel.Find($"Speed{fightSpeed}").GetComponent<GardenGraphic>().color=Toast;
+            fightSpeed=speed;
+            panel.Find($"Speed{fightSpeed}").GetComponent<GardenGraphic>().color=Green;
+        }
+
         void ShowFight()
         {
-            started=Time.timeAsDouble-Run.Fight.ElapsedMs/1000.0;
+            elapsedAtSpeedChange=Run.Fight.ElapsedMs;
+            speedChangedAt=Time.timeAsDouble;
             selectedCell=-1;
             RefreshBeds();
             Remove(controls);
@@ -348,9 +363,16 @@ namespace Farm
             }
             var left=Box(controls,"Clock",-346,0,279,302,Cream,29);
             Icon(left,Shape.Medal,0,137,88);
-            Label(left,$"Раунд {Run.Round} из {Rounds}",0,59,252,56,30,Ink);
+            Label(left,$"Раунд {Run.Round} из {Run.RoundLimit}",0,59,252,56,30,Ink);
             timer=Label(left,"",0,-8,256,80,51,Pine);
             ShowLives(left,-89);
+            var speedPanel=Box(controls,"Speed",-346,-218,279,103,Cream,24);
+            speedPanel.gameObject.AddComponent<CanvasGroup>().ignoreParentGroups=true;
+            Label(speedPanel,"Скорость боя",0,28,246,30,20,Ink);
+            int position=0;
+            foreach (int speed in new[] { 1, 2, 3, 5 })
+                ActionButton(speedPanel,$"Speed{speed}",$"×{speed}",-90+60*position++,-18,53,42,
+                    speed==fightSpeed ? Green : Toast,()=>ChangeFightSpeed(speed,speedPanel));
             var right=Box(controls,"Drought",346,0,279,302,Cream,29);
             Icon(right,Shape.Sun,0,115,91);
             Label(right,"Засуха",0,42,247,51,29,Ink);

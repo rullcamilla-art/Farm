@@ -11,6 +11,7 @@ namespace Farm
         Button minus, plus, all;
         System.Action<int> setAmount;
         int amount, available;
+        internal bool CanIncrease => amount < available;
 
         public void Bind(UnityEngine.Events.UnityAction select)
         {
@@ -31,6 +32,17 @@ namespace Farm
 
         public void ShowAmounts(ShopDetails details, Storage.Slot slot, System.Action<int> change)
         {
+            var fruit = slot.Variety;
+            string price = fruit.IsGolden ? $"Золотой · {fruit.SalePrice} мон." : $"{fruit.SalePrice} мон. за шт.";
+            ShowAmounts(details, $"{fruit.Crop.Name}\n{price}", change);
+            available = slot.Count;
+        }
+
+        internal void ShowPurchase(ShopDetails details, int price, System.Action<int> change) =>
+            ShowAmounts(details, $"{caption.text}\n{price} мон. за шт.", change);
+
+        void ShowAmounts(ShopDetails details, string description, System.Action<int> change)
+        {
             if (!minus)
             {
                 details.Option(button.transform, "Minus", "-", 28, 31, 40);
@@ -39,18 +51,21 @@ namespace Farm
                 BindAmounts();
             }
             AmountLayout(true);
-            available = slot.Count;
             setAmount = change;
-            var fruit = slot.Variety;
             caption.fontSize = caption.resizeTextMaxSize = 18;
-            string price = fruit.IsGolden ? $"Золотой · {fruit.SalePrice} мон." : $"{fruit.SalePrice} мон. за шт.";
-            caption.text = $"{fruit.Crop.Name}\n{price}";
+            caption.text = description;
         }
 
-        public void SetAmount(int value)
+        internal void SetPurchaseAmount(int value, int maximum)
+        {
+            available = maximum;
+            SetAmount(value, true);
+        }
+
+        public void SetAmount(int value, bool buying = false)
         {
             amount = value;
-            count.text = $"{amount}/{available}";
+            count.text = buying ? amount.ToString() : $"{amount}/{available}";
             minus.interactable = amount > 0;
             plus.interactable = all.interactable = amount < available;
             SetSelected(amount > 0);

@@ -143,7 +143,8 @@ namespace Farm
         {
             var berry = plants[source];
             if (berry == null || berry.BlockMs > 0 || !berry.Ability.Passive) return 0;
-            int dx = Math.Abs(source % 4 - target % 4), dy = Math.Abs(source / 4 - target / 4);
+            int dx = Math.Abs(source % BoardSize - target % BoardSize);
+            int dy = Math.Abs(source / BoardSize - target / BoardSize);
             return berry.Ability.Action switch
             {
                 BattleAction.Cross when dx + dy == 1 => berry.Ability.Power,

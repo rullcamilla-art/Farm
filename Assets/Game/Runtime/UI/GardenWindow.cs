@@ -77,6 +77,13 @@ namespace Farm
         protected static RectTransform Icon(Transform parent,Shape shape,float x,float y,float size) =>
             Box(parent,shape.ToString(),x,y,size,size,Color.white,0,shape);
 
+        protected static GardenGraphic LeagueBadge(Transform parent, int icon, float x, float y, float size)
+        {
+            var badge = Icon(parent, Shape.League, x, y, size).GetComponent<GardenGraphic>();
+            badge.variant = icon;
+            return badge;
+        }
+
         protected static RectTransform Produce(Transform parent,Variety plant,float x,float y,float size)
         {
             var icon = Produce(parent,plant.Crop,x,y,size,plant.IsGolden);

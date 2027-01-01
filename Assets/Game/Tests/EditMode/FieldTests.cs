@@ -195,6 +195,65 @@ namespace Farm.Tests
         }
 
         [Test]
+        public void MixedPurchaseChecksTheWholeOrderBeforeSpendingCoins()
+        {
+            var field = new Field(16);
+            var carrot = new CropType("Carrot", 1, 1, 1, 0, seedPrice: 10);
+            var pea = new CropType("Pea", 1, 1, 1, 0, ProduceIcon.Pea, seedPrice: 15, unlockLevel: 2);
+            field.RegisterCrop(carrot);
+            field.RegisterCrop(pea);
+            field.ApplyLevels(new long[] { 0, 20 });
+            field.BeginTutorial();
+            var order = new Purchase { Brushes = 2, Clocks = 5, Seeds = { [carrot] = 2, [pea] = 3 } };
+            field.RestoreProgress(170, 1, 0, 0);
+            Assert.IsFalse(field.TryBuy(order));
+            field.RestoreProgress(169, 1, 0, 20);
+            Assert.IsFalse(field.TryBuy(order));
+            Assert.AreEqual(169, field.Coins);
+            Assert.AreEqual(0, field.Seeds);
+            Assert.AreEqual(1, field.Brushes);
+            Assert.AreEqual(0, field.Clocks);
+            Assert.IsFalse(field.HasTutorial(TutorialProgress.PeaBought));
+            field.RestoreProgress(170, 1, 0, 20);
+            field.HasChanges = false;
+            Assert.IsTrue(field.TryPurchaseTotal(order, out long total));
+            Assert.AreEqual(170, total);
+            Assert.IsTrue(field.TryBuy(order));
+            Assert.AreEqual(0, field.Coins);
+            Assert.AreEqual(5, field.Seeds);
+            Assert.AreEqual(3, field.Brushes);
+            Assert.AreEqual(5, field.Clocks);
+            Assert.IsTrue(field.HasTutorial(TutorialProgress.PeaBought));
+            Assert.IsTrue(field.HasChanges);
+            Assert.IsFalse(field.TryBuy(order));
+        }
+
+        [Test]
+        public void PurchaseRejectsInvalidCountsAndChecksSharedSeedCapacity()
+        {
+            var a = new CropType("A", 1, 1, 1, 0, seedPrice: int.MaxValue);
+            var b = new CropType("B", 1, 1, 1, 0);
+            var field = new Field(16);
+            field.RestoreProgress(long.MaxValue, int.MaxValue, int.MaxValue, 0);
+            field.RegisterCrop(a);
+            Assert.IsFalse(field.TryBuy(new Purchase()));
+            Assert.IsFalse(field.TryBuy(new Purchase { Brushes = -1, Clocks = 1 }));
+            Assert.IsFalse(field.TryBuy(new Purchase { Brushes = 1 }));
+            Assert.IsFalse(field.TryBuy(new Purchase { Clocks = 1 }));
+            Assert.IsFalse(field.TryBuy(new Purchase { Seeds = { [a] = 0 } }));
+            Assert.IsFalse(field.TryBuy(new Purchase { Seeds = { [b] = 1 } }));
+            field.RegisterCrop(b);
+            var order = new Purchase { Seeds = { [a] = int.MaxValue, [b] = 1 } };
+            Assert.IsFalse(field.TryBuy(order));
+            Assert.AreEqual(0, field.Seeds);
+            Assert.AreEqual(long.MaxValue, field.Coins);
+            order.Seeds.Remove(b);
+            Assert.IsTrue(field.TryBuy(order));
+            Assert.AreEqual(long.MaxValue - (long)int.MaxValue * int.MaxValue, field.Coins);
+            Assert.AreEqual(int.MaxValue, field.Seeds);
+        }
+
+        [Test]
         public void BatchSaleValidatesAllStacksBeforeChangingStorageOrCoins()
         {
             var field = new Field(1);

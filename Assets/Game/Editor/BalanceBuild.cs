@@ -16,18 +16,17 @@ namespace Farm.Editor
                 .ToDictionary(crop => crop.Id, crop => crop.CreateType());
             try
             {
-                var tables = BalanceTables.Read(directory, crops, Application.streamingAssetsPath);
-                tables.ApplyDefinitions();
-                TournamentRules.Read(Path.Combine(Application.streamingAssetsPath, TournamentRules.FileName), crops);
+                BalanceTables.Parse(BalanceSource.Local(directory, Application.streamingAssetsPath), crops);
             }
             catch (InvalidDataException ex)
             {
                 throw new BuildFailedException(ex.Message);
             }
 
-            foreach (string file in new[] { BalanceTables.Plants, BalanceTables.Levels, BalanceTables.Mutations,
-                         BalanceTables.Abilities })
-                context.AddAdditionalPathToStreamingAssets(Path.Combine(directory, file), $"{BalanceTables.Folder}/{file}");
+            bool url = context.BuildPlayerOptions.target is BuildTarget.Android or BuildTarget.WebGL;
+            foreach (var pair in BalanceSource.Markdown)
+                context.AddAdditionalPathToStreamingAssets(Path.Combine(directory, pair.Key),
+                    $"{BalanceTables.Folder}/{(url ? pair.Value : pair.Key)}");
         }
     }
 }

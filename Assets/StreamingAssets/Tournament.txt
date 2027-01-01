@@ -5,6 +5,14 @@ slots 4 4 5 5 5 6 6 6 6
 # Цены последовательных обновлений за раунд. Последняя действует до конца раунда.
 rerolls 1 2 3 4
 
+# Возврат потраченных личных семян только при росте рейтинга.
+# Семян за раунды, начиная с первого, который даёт прирост с учётом соперников.
+# Введите 7 итоговых значений по порядку, без убывания, минимум 1.
+# При равном рейтинге первый столбец соответствует 6-му раунду, пятый - 10-му.
+returns 1 2 3 4 5 6 7
+# Дополнительные семена после 10-го раунда за 1, 2 или 3 оставшиеся жизни (без убывания, от 0).
+lifeReturns 1 2 3
+
 # Порядок растений при розыгрыше предложений. Обе цены задаются в Растения.md.
 offer carrot
 offer cabbage
@@ -21,196 +29,226 @@ offer grape
 offer hot_pepper
 offer sweet_pepper
 
-# round НОМЕР и четыре строки сверху вниз. Точка = пустая клетка.
+# round НОМЕР и пять строк по пять клеток сверху вниз. Точка = пустая клетка.
 # ID:возраст+мутация. Возраст по умолчанию 0. Примеры: cabbage:1, pea+toxicity.
 # Для проверки конкретного поля оставьте у этого раунда только один вариант.
 
 # 1. Первые удары, тыква и ещё не выросшая капуста.
 round 1
-. . . .
-. pea carrot .
-. cabbage . .
-. . . .
+. . . . .
+. . . . .
+. . pea carrot .
+. . cabbage . .
+. . . . .
 
 round 1
-. . . .
-. carrot . .
-. pumpkin pea .
-. . . .
+. . . . .
+. . carrot . .
+. . pumpkin pea .
+. . . . .
+. . . . .
 
 round 1
-. . . .
-pea . . pea
-. carrot . .
-. . . .
+. . . . .
+. . . . .
+. pea . . pea
+. . carrot . .
+. . . . .
 
 # 2. Зрелая броня, первое ускорение крестом или поджог.
 round 2
-. pea . .
-carrot cabbage:1 carrot .
-. pea . .
-. . . .
+. . . . .
+. . pea . .
+. carrot cabbage:1 carrot .
+. . pea . .
+. . . . .
 
 round 2
-. carrot . .
-pea strawberry pea .
-. carrot . .
-. . pumpkin .
+. . . . .
+. . carrot . .
+. pea strawberry pea .
+. . carrot . .
+. . . pumpkin .
 
 round 2
-. . . .
-pea radish radish pea
-. . carrot .
-. . . .
+. . . . .
+. . . . .
+pea radish radish pea .
+. . carrot . .
+. . . . .
 
 # 3. Ответный удар, пробитие брони и диагонали.
 round 3
-. carrot pea .
-pea pumpkin pumpkin pea
-. cucumber carrot .
-. . . .
+. . . . .
+. . carrot pea .
+. pea pumpkin pumpkin pea
+. . cucumber carrot .
+. . . . .
 
 round 3
-carrot . pea .
-. raspberry . pumpkin
-pea . carrot .
-. radish radish .
+. . . . .
+. carrot . pea .
+. . raspberry . pumpkin
+. pea . carrot .
+. . radish radish .
 
 round 3
-. cabbage:1 . .
-carrot sweet_pepper sweet_pepper carrot
-. pea pea .
-. . pumpkin .
+. . . . .
+. cabbage:1 . . .
+carrot sweet_pepper sweet_pepper carrot .
+. pea pea . .
+. . pumpkin . .
 
 # 4. Первая блокировка, огонь под защитой или два ускорения.
 round 4
-. tomato pea .
-pea strawberry carrot pumpkin
-. radish pea .
-. carrot pumpkin .
+. . . . .
+. . tomato pea .
+. pea strawberry carrot pumpkin
+. . radish pea .
+. . carrot pumpkin .
 
 round 4
-. radish radish .
-grape cabbage:1 cabbage:1 grape
-. carrot carrot .
-. radish . .
+. . . . .
+. . radish radish .
+. grape cabbage:1 cabbage:1 grape
+. . carrot carrot .
+. . radish . .
 
 round 4
-pea . pea .
-. raspberry . grape
-carrot . sweet_pepper carrot
-pumpkin pea strawberry pea
+pea . pea . .
+. raspberry . grape .
+carrot . sweet_pepper carrot .
+pumpkin pea strawberry pea .
+. . . . .
 
 # 5. Тушение против поджога, усиленная защита или острый перец.
 round 5
-. sweet_pepper pea .
-grape strawberry grape watermelon
-pumpkin corn strawberry pumpkin
-. pea sweet_pepper .
+. sweet_pepper pea . .
+grape strawberry grape watermelon .
+pumpkin corn strawberry pumpkin .
+. pea sweet_pepper . .
+. . . . .
 
 round 5
-. cucumber grape .
-pea pumpkin radish pea
-pea radish pumpkin pea
-. cabbage:1 corn .
+. . . . .
+. . cucumber grape .
+. pea pumpkin radish pea
+. pea radish pumpkin pea
+. . cabbage:1 corn .
 
 round 5
-. pumpkin watermelon .
-carrot hot_pepper hot_pepper carrot
-radish grape grape radish
-. pumpkin pumpkin .
+. . pumpkin watermelon .
+. carrot hot_pepper hot_pepper carrot
+. radish grape grape radish
+. . pumpkin pumpkin .
+. . . . .
 
 # 6. Первые боевые мутации. Яд, лечение или усиленный удар.
 round 6
-corn . corn .
-. raspberry pumpkin grape
-corn+toxicity pumpkin corn+toxicity .
-pea radish radish+predator pea
+. corn . corn .
+. . raspberry pumpkin grape
+. corn+toxicity pumpkin corn+toxicity .
+. pea radish radish+predator pea
+. . . . .
 
 round 6
-. sweet_pepper corn .
-pumpkin grape+vampire strawberry grape+vampire
-pea pumpkin hot_pepper+predator carrot
-. watermelon pea .
+. sweet_pepper corn . .
+pumpkin grape+vampire strawberry grape+vampire .
+pea pumpkin hot_pepper+predator carrot .
+. watermelon pea . .
+. . . . .
 
 round 6
-tomato carrot corn .
-pea strawberry pea+predator pumpkin
-pumpkin carrot strawberry pea
-. radish corn .
+. . . . .
+. tomato carrot corn .
+. pea strawberry pea+predator pumpkin
+. pumpkin carrot strawberry pea
+. . radish corn .
 
 # 7. Борьба за темп боя. Блокировки, быстрый поджог и контратаки.
 round 7
-. tomato tomato .
-pumpkin corn strawberry sweet_pepper
-pea strawberry corn+predator pea
-corn radish hot_pepper pumpkin
+. . tomato tomato .
+. pumpkin corn strawberry sweet_pepper
+. pea strawberry corn+predator pea
+. corn radish hot_pepper pumpkin
+. . . . .
 
 round 7
-radish . . hot_pepper
-pea raspberry pumpkin corn
-hot_pepper pumpkin radish cucumber
-. grape grape .
+. . . . .
+radish . . hot_pepper .
+pea raspberry pumpkin corn .
+hot_pepper pumpkin radish cucumber .
+. grape grape . .
 
 round 7
-. cucumber watermelon .
-cabbage:1 sweet_pepper+predator pumpkin cabbage:1
-sweet_pepper strawberry grape sweet_pepper
-corn radish+toxicity corn .
+. . cucumber watermelon .
+. cabbage:1 sweet_pepper+predator pumpkin cabbage:1
+. sweet_pepper strawberry grape sweet_pepper
+. corn radish+toxicity corn .
+. . . . .
 
 # 8. Сверхэкспрессия у поддержки, сочетание яда и огня, двойная защита.
 round 8
-grape pea+predator radish .
-pumpkin strawberry+overexpression sweet_pepper corn
-. hot_pepper raspberry pumpkin
-corn grape radish grape+vampire
+. grape pea+predator radish .
+. pumpkin strawberry+overexpression sweet_pepper corn
+. . hot_pepper raspberry pumpkin
+. corn grape radish grape+vampire
+. . . . .
 
 round 8
-. radish+toxicity pea radish
-grape strawberry hot_pepper pumpkin
-pumpkin hot_pepper strawberry grape
-radish pea radish+toxicity .
+. . radish+toxicity pea radish
+. grape strawberry hot_pepper pumpkin
+. pumpkin hot_pepper strawberry grape
+. radish pea radish+toxicity .
+. . . . .
 
 round 8
-cucumber watermelon cucumber .
-sweet_pepper pumpkin+overexpression sweet_pepper corn
-grape+predator tomato grape+predator pea
-. pumpkin hot_pepper corn
+. . . . .
+cucumber watermelon cucumber . .
+sweet_pepper pumpkin+overexpression sweet_pepper corn .
+grape+predator tomato grape+predator pea .
+. pumpkin hot_pepper corn .
 
 # 9. Пересечение аур, пробитие с лечением и контроль под бронёй.
 round 9
-corn+predator grape corn+predator pumpkin
-pea raspberry strawberry hot_pepper
-radish strawberry raspberry corn
-pumpkin hot_pepper corn grape
+corn+predator grape corn+predator pumpkin .
+pea raspberry strawberry hot_pepper .
+radish strawberry raspberry corn .
+pumpkin hot_pepper corn grape .
+. . . . .
 
 round 9
-pumpkin sweet_pepper+vampire watermelon pumpkin
-corn strawberry sweet_pepper+predator corn
-hot_pepper sweet_pepper+predator strawberry hot_pepper
-grape pumpkin sweet_pepper+vampire grape
+. . . . .
+. pumpkin sweet_pepper+vampire watermelon pumpkin
+. corn strawberry sweet_pepper+predator corn
+. hot_pepper sweet_pepper+predator strawberry hot_pepper
+. grape pumpkin sweet_pepper+vampire grape
 
 round 9
-cucumber tomato tomato watermelon
-radish pumpkin+overexpression hot_pepper radish
-corn+toxicity hot_pepper pumpkin+overexpression corn+toxicity
-grape sweet_pepper sweet_pepper grape
+. cucumber tomato tomato watermelon
+. radish pumpkin+overexpression hot_pepper radish
+. corn+toxicity hot_pepper pumpkin+overexpression corn+toxicity
+. grape sweet_pepper sweet_pepper grape
+. . . . .
 
 # 10. Финалы: быстрый огонь, отражение с бронёй или яд и блокировки.
 round 10
-hot_pepper corn+predator hot_pepper pumpkin
-grape raspberry+overexpression grape radish
-radish hot_pepper strawberry+overexpression hot_pepper
-pumpkin corn+predator hot_pepper grape
+. . . . .
+hot_pepper corn+predator hot_pepper pumpkin .
+grape raspberry+overexpression grape radish .
+radish hot_pepper strawberry+overexpression hot_pepper .
+pumpkin corn+predator hot_pepper grape .
 
 round 10
-cucumber sweet_pepper+predator sweet_pepper+predator watermelon
-pumpkin+overexpression hot_pepper strawberry pumpkin+overexpression
-grape+vampire strawberry hot_pepper grape+vampire
-corn sweet_pepper sweet_pepper corn
+cucumber sweet_pepper+predator sweet_pepper+predator watermelon .
+pumpkin+overexpression hot_pepper strawberry pumpkin+overexpression .
+grape+vampire strawberry hot_pepper grape+vampire .
+corn sweet_pepper sweet_pepper corn .
+. . . . .
 
 round 10
-tomato corn+toxicity corn+toxicity watermelon
-grape+predator strawberry hot_pepper pumpkin
-pumpkin hot_pepper strawberry grape+predator
-radish+toxicity sweet_pepper+predator sweet_pepper+predator radish+toxicity
+. . . . .
+. tomato corn+toxicity corn+toxicity watermelon
+. grape+predator strawberry hot_pepper pumpkin
+. pumpkin hot_pepper strawberry grape+predator
+. radish+toxicity sweet_pepper+predator sweet_pepper+predator radish+toxicity

@@ -25,9 +25,12 @@ namespace Farm
         readonly (PeriodicStats burn, PeriodicStats poison) effects;
         readonly Fighter[] player = new Fighter[Cells];
         CropType[] offers = Array.Empty<CropType>();
+        readonly Dictionary<CropType, int> purchased = new();
         Storage.Slot[] personal = Array.Empty<Storage.Slot>();
         // Packed seeds stay in battle storage until planted, even in a suspended series.
         readonly Dictionary<Storage.Slot, int> reserved = new();
+        readonly Storage spent = new();
+        readonly Dictionary<Storage.Slot, int> returning = new();
         internal bool HasChanges { get; set; }
         Storage bag = new();
         public TournamentRules Rules { get; }
@@ -46,10 +49,14 @@ namespace Farm
         public int Rerolls { get; private set; }
         public int RerollPrice => Rules.RerollPrice(Rerolls);
         public bool HasStock => stock.Slots.Any(s => s.Count > Selected(s));
+        internal bool HasRandomStock => Training || Rules.Unlocked(field?.Level ?? 1).Any(c => Remaining(c) > 0);
+        int Remaining(CropType crop) => Math.Max(0, crop.BattlePool - purchased.GetValueOrDefault(crop));
         public Duel Fight { get; private set; }
         public bool Shopping => Phase == BattlePhase.Planning && Round > 1;
-        public bool CanAdvance => Phase == BattlePhase.Result && Lives > 0 && Round < Rounds;
-        public bool WonTournament => Phase == BattlePhase.Result && Lives > 0 && Round == Rounds;
+        public bool Training { get; }
+        public int RoundLimit => Training ? 3 : Rounds;
+        public bool CanAdvance => Phase == BattlePhase.Result && Lives > 0 && Round < RoundLimit;
+        public bool WonTournament => Phase == BattlePhase.Result && Lives > 0 && Round == RoundLimit;
         // Count plants that were mature during this fight, before advancing growth for the next one.
         public long GoldIncome => CanAdvance
             ? player.Where(p => p?.Remaining == 0).Sum(p => (long)p.Variety.FertilizerPerRound) : 0;
@@ -59,6 +66,7 @@ namespace Farm
             : this(field.BattleStorage, rules, roll, field.Effects)
         {
             this.field = field;
+            Training = field.Guided;
             StartRating = field.Rating;
         }
 
@@ -73,6 +81,31 @@ namespace Farm
         }
 
         public int Selected(Storage.Slot seed) => reserved.TryGetValue(seed, out int n) ? n : 0;
+
+        public IReadOnlyList<Storage.Slot> Spent => spent.Slots;
+        public int ReturnLimit => Phase == BattlePhase.Result && !CanAdvance && !Training &&
+            field != null && field.Rating > StartRating
+            ? Math.Min(Math.Min(spent.Total, Rules.SeedReturns(Round, OpponentBonus, Lives)), int.MaxValue - stock.Total) : 0;
+        public int ReturnCount => returning.Values.Sum();
+        public int Returning(Storage.Slot seed) => returning.TryGetValue(seed, out int n) ? n : 0;
+
+        public bool SelectReturn(Storage.Slot seed, bool add)
+        {
+            if (ReturnLimit == 0 || !Spent.Contains(seed)) return false;
+            int n = Returning(seed);
+            if (add ? n >= seed.Count || ReturnCount >= ReturnLimit : n == 0) return false;
+            returning[seed] = add ? n + 1 : n - 1;
+            HasChanges = true;
+            return true;
+        }
+
+        // Only a withdrawal from the player's stock counts, even when purchases merge in the bag.
+        bool Spend(Storage.Slot source)
+        {
+            if (!stock.TryTakeOne(source)) return false;
+            if (!Training) spent.Add(source.Variety, 1);
+            return true;
+        }
 
         public bool Pack(Storage.Slot seed, bool add)
         {
@@ -99,7 +132,9 @@ namespace Farm
         {
             if (Phase == BattlePhase.Packing)
             {
-                if (Packed == 0) return false;
+                if (Packed == 0 || Training && (Packed != SeedLimit ||
+                    Bag.Where(s => s.Variety.Crop.Icon == ProduceIcon.Pea).Sum(s => s.Count) != 3 ||
+                    Bag.Where(s => s.Variety.Crop.Icon == ProduceIcon.Carrot).Sum(s => s.Count) != 2)) return false;
             }
             else if (CanAdvance)
             {
@@ -111,7 +146,16 @@ namespace Farm
             }
             else return false;
             Round++;
-            SelectOpponent();
+            if (Training)
+            {
+                var board = new Fighter[Cells];
+                const int center = Cells / 2;
+                board[center] = new Fighter(Rules.Crops["pea"]);
+                if (Round >= 2) board[center+1] = new Fighter(Rules.Crops["carrot"], 1);
+                if (Round >= 3) board[center+BoardSize] = new Fighter(Rules.Crops["pea"]);
+                Enemy = Array.AsReadOnly(board);
+            }
+            else SelectOpponent();
             Fight = null;
             Phase = BattlePhase.Planning;
             HasChanges = true;
@@ -133,7 +177,7 @@ namespace Farm
             if (seed.Count == FromFarm(seed))
             {
                 var source = reserved.Keys.First(s => s.Variety.Matches(seed.Variety));
-                if (!stock.TryTakeOne(source)) return false;
+                if (!Spend(source)) return false;
                 if (--reserved[source] == 0) reserved.Remove(source);
             }
             bag.TryTakeOne(seed);
@@ -151,10 +195,14 @@ namespace Farm
             return true;
         }
 
+        public bool CanSell(int cell) => Shopping && (uint)cell < Cells && player[cell] != null;
+
+        internal int SellPrice(int cell) => player[cell].Remaining == 0 ? player[cell].Crop.BattleSellPrice : 0;
+
         public bool Sell(int cell)
         {
-            if (!Shopping || (uint)cell >= Cells || player[cell] == null) return false;
-            Funds += player[cell].Crop.BattleSellPrice;
+            if (!CanSell(cell)) return false;
+            Funds += SellPrice(cell);
             player[cell] = null;
             HasChanges = true;
             return true;
@@ -175,19 +223,28 @@ namespace Farm
         {
             if (!own)
             {
-                var pool = Rules.Unlocked(field?.Level ?? 1);
-                for (int i = 0; i < offers.Length; i++)
-                    if (!keep || offers[i] == null) offers[i] = pool[roll(pool.Length)];
+                if (Training)
+                {
+                    for (int i = 0; i < offers.Length; i++)
+                        if (!keep || offers[i] == null)
+                            offers[i] = Rules.Crops[(i + Rerolls) % 2 == 0 ? "pea" : "carrot"];
+                    return;
+                }
+                Draw(offers, Rules.Unlocked(field?.Level ?? 1), Remaining, keep);
                 return;
             }
+            Draw(personal, stock.Slots, s => s.Count - Selected(s), keep);
+        }
 
-            // Draw individual seeds without replacement, excluding the bag and kept offers.
-            if (!keep) Array.Clear(personal, 0, personal.Length);
-            var available = stock.Slots.Select(s => s.Count - Selected(s) - personal.Count(p => p == s)).ToArray();
+        // Each displayed seed reserves one copy only until the next refresh or purchase.
+        void Draw<T>(T[] slots, IReadOnlyList<T> pool, Func<T, int> count, bool keep) where T : class
+        {
+            if (!keep) Array.Clear(slots, 0, slots.Length);
+            var available = pool.Select(s => count(s) - slots.Count(p => p == s)).ToArray();
             int remaining = available.Sum();
-            for (int i = 0; i < personal.Length && remaining > 0; i++)
+            for (int i = 0; i < slots.Length && remaining > 0; i++)
             {
-                if (personal[i] != null) continue;
+                if (slots[i] != null) continue;
                 int ticket = roll(remaining--);
                 int j = 0;
                 while (ticket >= available[j])
@@ -195,7 +252,7 @@ namespace Farm
                     ticket -= available[j];
                     j++;
                 }
-                personal[i] = stock.Slots[j];
+                slots[i] = pool[j];
                 available[j]--;
             }
         }
@@ -208,7 +265,7 @@ namespace Farm
                 if (personal[i] == seed && left-- <= 0) personal[i] = null;
         }
 
-        public bool CanToggleFreeze(bool own) => Shopping && Round < Rounds &&
+        public bool CanToggleFreeze(bool own) => Shopping && Round < RoundLimit &&
             (own ? PersonalFrozen || personal.Any(s => s != null) : Frozen || offers.Any(c => c != null));
 
         public bool ToggleFreeze(bool own)
@@ -222,7 +279,7 @@ namespace Farm
 
         public bool Reroll(bool own = false)
         {
-            if (!Shopping || Funds < RerollPrice || own && !HasStock) return false;
+            if (!Shopping || Funds < RerollPrice || !(own ? HasStock : HasRandomStock)) return false;
             Funds -= RerollPrice;
             Rerolls++;
             Refill(own, false);
@@ -238,13 +295,19 @@ namespace Farm
             if (crop == null || crop.BattleBuyPrice > Funds) return false;
             if (own)
             {
-                if (source.Count <= Selected(source) || !stock.TryTakeOne(source)) return false;
+                if (source.Count <= Selected(source) || !Spend(source)) return false;
                 personal[index] = null;
                 bag.Add(source.Variety, 1);
             }
             else
             {
+                if (!Training)
+                {
+                    if (Remaining(crop) == 0) return false;
+                    purchased[crop] = purchased.GetValueOrDefault(crop) + 1;
+                }
                 offers[index] = null;
+                if (!offers.Any(c => c != null)) Frozen = false;
                 bag.Add(new Variety(crop), 1);
             }
             Funds -= crop.BattleBuyPrice;
@@ -256,7 +319,7 @@ namespace Farm
         {
             if (Phase != BattlePhase.Planning) return false;
             Fight = new Duel(Player, Enemy, roll, effects);
-            RecordBoard();
+            if (!Training) RecordBoard();
             Phase = BattlePhase.Fighting;
             HasChanges = true;
             return true;
@@ -270,8 +333,8 @@ namespace Farm
             {
                 if (!Fight.Won) Lives--;
                 Phase = BattlePhase.Result;
-                if (!CanAdvance)
-                    Settle(RoundPoints + OpponentBonus + LifeBonus);
+                if (!Training && !CanAdvance)
+                    Settle(RoundPoints + OpponentBonus + LifeBonus, completed: true);
                 HasChanges = true;
             }
         }
@@ -279,7 +342,16 @@ namespace Farm
         public bool Finish()
         {
             if (Phase == BattlePhase.Fighting || Phase == BattlePhase.Finished) return false;
-            if (Phase == BattlePhase.Planning || CanAdvance) Settle(-SurrenderCost);
+            if (ReturnCount != ReturnLimit) return false;
+            if (Training)
+            {
+                if (Phase != BattlePhase.Result || Round != RoundLimit) return false;
+                field.Graduate();
+            }
+            else if (Phase == BattlePhase.Planning || CanAdvance) Settle(-SurrenderCost);
+            foreach (var pair in returning)
+                if (pair.Value > 0) stock.Add(pair.Key.Variety, pair.Value);
+            returning.Clear();
             reserved.Clear();
             bag = new Storage();
             Array.Clear(offers, 0, offers.Length);
